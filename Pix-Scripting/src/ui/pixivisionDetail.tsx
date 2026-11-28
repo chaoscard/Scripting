@@ -25,6 +25,7 @@ import {
   ZStack,
 } from "scripting"
 import { appGlass } from "./components/glass"
+import { shadowCard } from "./components/shadow"
 import {
   PAGE_TOOLBAR_BACKGROUND,
   PAGE_TOOLBAR_BACKGROUND_VISIBILITY,
@@ -1079,7 +1080,7 @@ export function PixivisionDetailView(props: { articleID: number }) {
                             frame={cardFrame}
                             padding={4}
                             glassEffect={appGlass({ type: "rect", cornerRadius: 16 })}
-                            shadow={{ color: "#0000000F", radius: 20, y: 10 }}
+                            shadow={shadowCard}
                           >
                             <ZStack alignment="bottomTrailing" frame={cardFrame}>
                               <Button

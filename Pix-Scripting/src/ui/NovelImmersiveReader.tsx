@@ -25,6 +25,7 @@ import {
   ZStack,
 } from "scripting"
 import { appGlass, appInteractiveGlass, appCustomTint } from "./components/glass"
+import { WEB_GLASS_SHADOW, shadowFloat } from "./components/shadow"
 import { PrivacyShield } from "./components/PrivacyShield"
 import { DynamicIslandBrandCapsule } from "./components/DynamicIslandBrandCapsule"
 import { useLayoutMetrics, useEffectiveIsDark } from "./Hooks"
@@ -236,7 +237,7 @@ const THEME_CSS_VARS = `
     --accent-color: #007AFF;
     --card-bg: rgba(255, 255, 255, 0.72);
     --card-border: rgba(0, 0, 0, 0.04);
-    --glass-shadow: 0 4px 14px rgba(0, 0, 0, 0.08), inset 0 0.5px 0.5px rgba(255, 255, 255, 0.6);
+    --glass-shadow: ${WEB_GLASS_SHADOW.light};
   }
   @media (prefers-color-scheme: dark) {
     :root {
@@ -247,7 +248,7 @@ const THEME_CSS_VARS = `
       --accent-color: #0A84FF;
       --card-bg: rgba(36, 36, 38, 0.72);
       --card-border: rgba(255, 255, 255, 0.12);
-      --glass-shadow: 0 4px 14px rgba(0, 0, 0, 0.28), inset 0 0.5px 0.5px rgba(255, 255, 255, 0.18);
+      --glass-shadow: ${WEB_GLASS_SHADOW.dark};
     }
   }
 `
@@ -2340,7 +2341,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
               frame={{ width: 44, height: 44 }}
               glassEffect={appInteractiveGlass("circle")}
               contentShape="circle"
-              shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+              shadow={shadowFloat}
             >
               <Image
                 systemName="xmark"
@@ -2366,7 +2367,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
               frame={{ width: 44, height: 44 }}
               glassEffect={appInteractiveGlass("circle")}
               contentShape="circle"
-              shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+              shadow={shadowFloat}
             >
               <Image
                 systemName="a.square"
@@ -2402,7 +2403,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
                       frame={{ width: 38, height: 38 }}
                       glassEffect={appInteractiveGlass("circle")}
                       contentShape="circle"
-                      shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+                      shadow={shadowFloat}
                     >
                       <Image
                         systemName="chevron.left"
@@ -2427,7 +2428,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
                     padding={{ horizontal: 16, vertical: 8 }}
                     glassEffect={appInteractiveGlass("capsule")}
                     contentShape="capsule"
-                    shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+                    shadow={shadowFloat}
                   >
                     <Text font="body" foregroundStyle="label">
                       {currentPage} / {totalPages}
@@ -2467,7 +2468,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
                       frame={{ width: 38, height: 38 }}
                       glassEffect={appInteractiveGlass("circle")}
                       contentShape="circle"
-                      shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+                      shadow={shadowFloat}
                     >
                       <Image
                         systemName={markerPage === currentPage ? "book.pages.fill" : "book.pages"}
@@ -2489,7 +2490,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
                       frame={{ width: 38, height: 38 }}
                       glassEffect={appInteractiveGlass("circle")}
                       contentShape="circle"
-                      shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+                      shadow={shadowFloat}
                     >
                       <Image
                         systemName="chevron.right"
@@ -2517,7 +2518,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
             glassEffect={appGlass("capsule")}
             contentShape="capsule"
             alignment="center"
-            shadow={{ color: "#0000002E", radius: 12, y: 3 }}
+            shadow={shadowFloat}
           >
             {switchingEpisode ? (
               <ProgressView progressViewStyle="circular" controlSize="small" />

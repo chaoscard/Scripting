@@ -2,7 +2,6 @@ import {
   Button,
   Device,
   Divider,
-  DragGesture,
   FlowLayout,
   GlassEffectContainer,
   Group,
@@ -32,6 +31,7 @@ import {
   type ScrollViewProxy,
 } from "scripting"
 import { appGlass, appInteractiveGlass, appThemeColor } from "./components/glass"
+import { shadowFloat } from "./components/shadow"
 import {
   addNovelBookmark,
   addNovelMarker,
@@ -215,7 +215,6 @@ export function NovelDetailView(props: { novelID: number }) {
     () => initialProgress?.page ?? getCachedNovelMarker(novelID) ?? 1
   )
   const [totalPages, setTotalPages] = useState(1)
-  const [pagerVisible, setPagerVisible] = useState(true)
   const [markerBusy, setMarkerBusy] = useState(false)
   const [quickActionEnabled, setQuickActionEnabled] = useState(
     () => loadSettings().quickActionButtonEnabled
@@ -281,7 +280,6 @@ export function NovelDetailView(props: { novelID: number }) {
   const lastScreenWidthRef = useRef(Device.screen.width)
   const lastLayoutWidthRef = useRef(layout.width)
   const isLayoutResizingRef = useRef(false)
-  const isUserDraggingRef = useRef(false)
   const resizeDebounceTimerRef = useRef<any>(null)
 
   // 1. Render 阶段同步探测物理转屏与栏宽剧烈突变（不等异步 useEffect，消灭毫秒级真空期）
@@ -612,7 +610,6 @@ export function NovelDetailView(props: { novelID: number }) {
     if (saved?.chunkId && saved.chunkId !== "novel-top-anchor") {
       scrollPos.setValue(saved.chunkId)
     }
-    setPagerVisible(true)
     load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [novelID])
@@ -790,7 +787,6 @@ export function NovelDetailView(props: { novelID: number }) {
   const handlePageChange = useCallback((newPage: number) => {
     if (newPage < 1) return
     setCurrentPage(newPage)
-    setPagerVisible(true)
     initialScrollChunkIdRef.current = null
     lastRecordedChunkRef.current = null
     isRestoringScrollRef.current = false
@@ -1108,7 +1104,7 @@ export function NovelDetailView(props: { novelID: number }) {
           frame={{ width: 46, height: 46 }}
           glassEffect={appInteractiveGlass("circle")}
           contentShape="circle"
-          shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+          shadow={shadowFloat}
         >
           <Image
             systemName={iconName}
@@ -1135,7 +1131,7 @@ export function NovelDetailView(props: { novelID: number }) {
           frame={{ width: 46, height: 46 }}
           glassEffect={appInteractiveGlass("circle")}
           contentShape="circle"
-          shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+          shadow={shadowFloat}
         >
           <Image
             systemName="arrow.up.left.and.arrow.down.right"
@@ -1155,15 +1151,13 @@ export function NovelDetailView(props: { novelID: number }) {
     const quickBtn = renderQuickButton()
     const immersiveBtn = renderImmersiveButton()
 
-    const isPagerShown = totalPages > 1 && pagerVisible
-    const bottomPadding = (isPagerShown ? 56 : 20) + bottomOverlayInset
+    const bottomPadding = 20 + bottomOverlayInset
 
     return (
       <HStack
         alignment="center"
         frame={{ maxWidth: "infinity" }}
         padding={{ bottom: bottomPadding, horizontal: 30 }}
-        animation={{ animation: Animation.smooth({ duration: 0.25 }), value: isPagerShown }}
       >
         {/* 左侧区域 */}
         {immersivePos === "leading" ? immersiveBtn : quickBtn}
@@ -1243,11 +1237,11 @@ export function NovelDetailView(props: { novelID: number }) {
                 if (isHeaderVisible && !visibleChunkId) {
                   // 保护性门禁：
                   // 1. 若当前页 > 1，绝不覆写为顶部 undefined；
-                  // 2. 若当前已读到正文分块且用户未主动拖拽（非手势交互），绝不抹杀已记录的 chunk。
+                  // 2. 若当前已读到正文分块，绝不抹杀已记录的 chunk。
                   if (currentPageRef.current > 1) {
                     return
                   }
-                  if (lastRecordedChunkRef.current && !isUserDraggingRef.current) {
+                  if (lastRecordedChunkRef.current) {
                     return
                   }
                   lastRecordedChunkRef.current = null
@@ -1257,12 +1251,11 @@ export function NovelDetailView(props: { novelID: number }) {
 
                 if (visibleChunkId) {
                   // 单调防倒退保护：如果用户已读到后面的正文 chunk（如 chunk-10 以上），
-                  // 而新进入的 visibleChunkId 是最开头的分块（如 chunk-0/chunk-1），且用户未发生主动向上拖拽，
+                  // 而新进入的 visibleChunkId 是最开头的分块（如 chunk-0/chunk-1），
                   // 坚决判定为尺寸突变排版重流的瞬态露顶，拒绝写入！
                   const prevChunk = lastRecordedChunkRef.current
                   if (
                     prevChunk &&
-                    !isUserDraggingRef.current &&
                     (visibleChunkId === "chunk-0" || visibleChunkId === "chunk-1") &&
                     prevChunk !== "chunk-0" &&
                     prevChunk !== "chunk-1"
@@ -1275,149 +1268,6 @@ export function NovelDetailView(props: { novelID: number }) {
                 }
               },
             }}
-            simultaneousGesture={
-              DragGesture({ minDistance: 20, coordinateSpace: "global" })
-                .onChanged((e) => {
-                  isUserDraggingRef.current = true
-                  if (e.translation.height < -15) {
-                    if (pagerVisible) setPagerVisible(false)
-                  } else if (e.translation.height > 15) {
-                    if (!pagerVisible) setPagerVisible(true)
-                  }
-                })
-                .onEnded(() => {
-                  setTimeout(() => {
-                    isUserDraggingRef.current = false
-                  }, 200)
-                })
-            }
-            overlay={
-              totalPages > 1 && pagerVisible
-                ? {
-                    alignment: "bottom",
-                    content: (
-                      <VStack padding={{ horizontal: 20, bottom: 8 + bottomOverlayInset }} frame={{ maxWidth: "infinity" }}>
-                        <GlassEffectContainer>
-                          <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-                            {/* 左侧区域（固定宽 80，上一页按钮靠左，第一页时隐藏） */}
-                            <HStack alignment="center" frame={{ width: 80, alignment: "leading" }}>
-                              {currentPage > 1 ? (
-                                <Button
-                                  buttonStyle="plain"
-                                  action={() => handlePageChange(currentPage - 1)}
-                                >
-                                  <ZStack
-                                    alignment="center"
-                                    frame={{ width: 36, height: 36 }}
-                                    glassEffect={appInteractiveGlass("circle")}
-                                    contentShape="circle"
-                                    shadow={{ color: "#0000002E", radius: 8, y: 2 }}
-                                  >
-                                    <Image
-                                      systemName="chevron.left"
-                                      font="subheadline"
-                                      fontWeight="semibold"
-                                      foregroundStyle="tintColor"
-                                    />
-                                  </ZStack>
-                                </Button>
-                              ) : null}
-                            </HStack>
-
-                            <Spacer />
-
-                            {/* 中间区域（独立页码毛玻璃胶囊选择器，始终严格居中） */}
-                            <Menu
-                              menuStyle="borderlessButton"
-                              label={
-                                <HStack
-                                  spacing={6}
-                                  alignment="center"
-                                  padding={{ horizontal: 14, vertical: 8 }}
-                                  glassEffect={appInteractiveGlass("capsule")}
-                                  contentShape="capsule"
-                                  shadow={{ color: "#0000002E", radius: 8, y: 2 }}
-                                >
-                                  <Text font="body" foregroundStyle="label">
-                                    {currentPage} / {totalPages}
-                                  </Text>
-                                  <Image
-                                    systemName="chevron.up.chevron.down"
-                                    font="caption"
-                                    foregroundStyle="secondaryLabel"
-                                  />
-                                </HStack>
-                              }
-                            >
-                              <Picker
-                                title=""
-                                value={currentPage}
-                                onChanged={(val: number) => handlePageChange(Number(val))}
-                              >
-                                {Array.from({ length: totalPages }, (_, i) => totalPages - i).map((p) => (
-                                  <Text key={p} tag={p}>
-                                    {`第 ${p} 页${p === markerPage ? "（书签）" : ""}`}
-                                  </Text>
-                                ))}
-                              </Picker>
-                            </Menu>
-
-                            <Spacer />
-
-                            {/* 右侧区域（固定宽 80，书签和下一页按钮靠右，最后一页隐藏下一页按钮） */}
-                            <HStack spacing={8} alignment="center" frame={{ width: 80, alignment: "trailing" }}>
-                              <Button
-                                buttonStyle="plain"
-                                disabled={markerBusy}
-                                action={() => {
-                                  void handleToggleMarker()
-                                }}
-                              >
-                                <ZStack
-                                  alignment="center"
-                                  frame={{ width: 36, height: 36 }}
-                                  glassEffect={appInteractiveGlass("circle")}
-                                  contentShape="circle"
-                                  shadow={{ color: "#0000002E", radius: 8, y: 2 }}
-                                >
-                                  <Image
-                                    systemName={markerPage === currentPage ? "book.pages.fill" : "book.pages"}
-                                    font="subheadline"
-                                    fontWeight="semibold"
-                                    foregroundStyle={markerPage === currentPage ? "tintColor" : "secondaryLabel"}
-                                  />
-                                </ZStack>
-                              </Button>
-
-                              {currentPage < totalPages ? (
-                                <Button
-                                  buttonStyle="plain"
-                                  action={() => handlePageChange(currentPage + 1)}
-                                >
-                                  <ZStack
-                                    alignment="center"
-                                    frame={{ width: 36, height: 36 }}
-                                    glassEffect={appInteractiveGlass("circle")}
-                                    contentShape="circle"
-                                    shadow={{ color: "#0000002E", radius: 8, y: 2 }}
-                                  >
-                                    <Image
-                                      systemName="chevron.right"
-                                      font="subheadline"
-                                      fontWeight="semibold"
-                                      foregroundStyle="tintColor"
-                                    />
-                                  </ZStack>
-                                </Button>
-                              ) : null}
-                            </HStack>
-                          </HStack>
-                        </GlassEffectContainer>
-                      </VStack>
-                    ),
-                  }
-                : undefined
-            }
             toolbar={(() => {
               const hideToolbarBookmark = !isAppleMusic && quickActionEnabled && quickActionType === "bookmark"
               const hideToolbarFollow = !isAppleMusic && quickActionEnabled && quickActionType === "follow"
@@ -1830,6 +1680,126 @@ export function NovelDetailView(props: { novelID: number }) {
             </Text>
           </VStack>
         )}
+
+        {/* 页数翻页器（内联在本话正文末尾，章节指示器上方） */}
+        <VStack padding={{ horizontal: 20, top: 12, bottom: 8 }} frame={{ maxWidth: "infinity" }}>
+          <GlassEffectContainer>
+            <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
+              {/* 左侧区域（固定宽 80，上一页按钮靠左，第一页时隐藏） */}
+              <HStack alignment="center" frame={{ width: 80, alignment: "leading" }}>
+                {currentPage > 1 ? (
+                  <Button
+                    buttonStyle="plain"
+                    action={() => handlePageChange(currentPage - 1)}
+                  >
+                    <ZStack
+                      alignment="center"
+                      frame={{ width: 36, height: 36 }}
+                      glassEffect={appInteractiveGlass("circle")}
+                      contentShape="circle"
+                      shadow={shadowFloat}
+                    >
+                      <Image
+                        systemName="chevron.left"
+                        font="subheadline"
+                        fontWeight="semibold"
+                        foregroundStyle="tintColor"
+                      />
+                    </ZStack>
+                  </Button>
+                ) : null}
+              </HStack>
+
+              <Spacer />
+
+              {/* 中间区域（独立页码毛玻璃胶囊选择器，始终严格居中） */}
+              <Menu
+                menuStyle="borderlessButton"
+                label={
+                  <HStack
+                    spacing={6}
+                    alignment="center"
+                    padding={{ horizontal: 14, vertical: 8 }}
+                    glassEffect={appInteractiveGlass("capsule")}
+                    contentShape="capsule"
+                    shadow={shadowFloat}
+                  >
+                    <Text font="body" foregroundStyle="label">
+                      {currentPage} / {totalPages}
+                    </Text>
+                    <Image
+                      systemName="chevron.up.chevron.down"
+                      font="caption"
+                      foregroundStyle="secondaryLabel"
+                    />
+                  </HStack>
+                }
+              >
+                <Picker
+                  title=""
+                  value={currentPage}
+                  onChanged={(val: number) => handlePageChange(Number(val))}
+                >
+                  {Array.from({ length: totalPages }, (_, i) => totalPages - i).map((p) => (
+                    <Text key={p} tag={p}>
+                      {`第 ${p} 页${p === markerPage ? "（书签）" : ""}`}
+                    </Text>
+                  ))}
+                </Picker>
+              </Menu>
+
+              <Spacer />
+
+              {/* 右侧区域（固定宽 80，书签和下一页按钮靠右，最后一页隐藏下一页按钮） */}
+              <HStack spacing={8} alignment="center" frame={{ width: 80, alignment: "trailing" }}>
+                <Button
+                  buttonStyle="plain"
+                  disabled={markerBusy}
+                  action={() => {
+                    void handleToggleMarker()
+                  }}
+                >
+                  <ZStack
+                    alignment="center"
+                    frame={{ width: 36, height: 36 }}
+                    glassEffect={appInteractiveGlass("circle")}
+                    contentShape="circle"
+                    shadow={shadowFloat}
+                  >
+                    <Image
+                      systemName={markerPage === currentPage ? "book.pages.fill" : "book.pages"}
+                      font="subheadline"
+                      fontWeight="semibold"
+                      foregroundStyle={markerPage === currentPage ? "tintColor" : "secondaryLabel"}
+                    />
+                  </ZStack>
+                </Button>
+
+                {currentPage < totalPages ? (
+                  <Button
+                    buttonStyle="plain"
+                    action={() => handlePageChange(currentPage + 1)}
+                  >
+                    <ZStack
+                      alignment="center"
+                      frame={{ width: 36, height: 36 }}
+                      glassEffect={appInteractiveGlass("circle")}
+                      contentShape="circle"
+                      shadow={shadowFloat}
+                    >
+                      <Image
+                        systemName="chevron.right"
+                        font="subheadline"
+                        fontWeight="semibold"
+                        foregroundStyle="tintColor"
+                      />
+                    </ZStack>
+                  </Button>
+                ) : null}
+              </HStack>
+            </HStack>
+          </GlassEffectContainer>
+        </VStack>
 
         {/* 话数翻页器 */}
         <VStack key="novel-series-pager">

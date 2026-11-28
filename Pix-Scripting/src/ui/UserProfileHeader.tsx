@@ -10,6 +10,7 @@ import {
   useMemo,
 } from "scripting"
 import { appGlass } from "./components/glass"
+import { shadowFloat } from "./components/shadow"
 import { useEffectiveIsDark, useLayoutMetrics } from "./Hooks"
 import type { PixivUserDetail, PixivWebUserDetail } from "../types"
 import type { UserAmbientPalette } from "../image/colorExtractor"
@@ -411,7 +412,7 @@ export function UserProfileHeader(props: {
           frame={{ width: ringSize, height: ringSize }}
           background="systemBackground"
           clipShape={{ type: "rect", cornerRadius: ringSize / 2 }}
-          shadow={{ color: "#00000028", radius: 8, y: 4 }}
+          shadow={shadowFloat}
           offset={{ x: 0, y: ringSize / 2 }}
         >
           <AvatarImage

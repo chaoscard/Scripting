@@ -16,6 +16,7 @@ import {
   ZStack,
 } from "scripting"
 import { appGlass } from "./components/glass"
+import { shadowFloat } from "./components/shadow"
 import {
   PAGE_TOOLBAR_BACKGROUND,
   PAGE_TOOLBAR_BACKGROUND_VISIBILITY,
@@ -709,7 +710,7 @@ export function SeriesView(props: { kind: SeriesKind; seriesID: number }) {
                 padding={{ horizontal: 20, vertical: 9 }}
                 glassEffect={appGlass({ type: "capsule", style: "continuous" })}
                 clipShape={{ type: "capsule", style: "continuous" }}
-                shadow={{ color: "#00000028", radius: 10, y: 4 }}
+                shadow={shadowFloat}
                 offset={{ x: 0, y: 19 }}
               >
                 <Text

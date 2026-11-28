@@ -27,6 +27,7 @@ import { isPixivCookieDomain } from "../api/pixiv"
 import { session } from "../api/session"
 import { appToolbar } from "./components"
 import { getSessionBrandFont } from "./components/brandFont"
+import { shadowText } from "./components/shadow"
 import { LoginNetworkSheet } from "./LoginNetworkSheet"
 import { DreamyFluidBackground } from "./components/DreamyBackground"
 
@@ -211,7 +212,7 @@ export function LoginView(props: {
             font={{ name: getSessionBrandFont(), size: 38 }}
             fontWeight="heavy"
             foregroundStyle="white"
-            shadow={{ color: "rgba(0, 0, 0, 0.32)", radius: 10, y: 3 }}
+            shadow={shadowText}
             lineLimit={1}
             minScaleFactor={0.6}
           >
@@ -222,7 +223,7 @@ export function LoginView(props: {
             <Text
               font="subheadline"
               foregroundStyle="rgba(255, 255, 255, 0.9)"
-              shadow={{ color: "rgba(0, 0, 0, 0.3)", radius: 6, y: 1 }}
+              shadow={shadowText}
             >
               正在连接 Pixiv 登录服务...
             </Text>
@@ -239,7 +240,7 @@ export function LoginView(props: {
             font={{ name: getSessionBrandFont(), size: 38 }}
             fontWeight="heavy"
             foregroundStyle="white"
-            shadow={{ color: "rgba(0, 0, 0, 0.32)", radius: 10, y: 3 }}
+            shadow={shadowText}
             lineLimit={1}
             minScaleFactor={0.6}
           >

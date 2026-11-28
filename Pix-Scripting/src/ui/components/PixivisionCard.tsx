@@ -14,6 +14,7 @@ import {
   type CommonViewProps,
 } from "scripting"
 import { appGlass } from "./glass"
+import { shadowCard, shadowSelected } from "./shadow"
 import { AppNavigationLink, useDualRoute } from "../DualRouteContext"
 import { useNavigationZoom } from "../NavigationZoomContext"
 import { CachedImage } from "./CachedImage"
@@ -78,11 +79,7 @@ export function PixivisionCard(props: {
         padding={4}
         glassEffect={appGlass({ type: "rect", cornerRadius: 16 })}
         contextMenu={contextMenu}
-        shadow={
-          isSelected
-            ? { color: "accentColor", radius: 10, y: 0 }
-            : { color: "#0000000F", radius: 20, y: 10 }
-        }
+        shadow={isSelected ? shadowSelected : shadowCard}
         overlay={
           isSelected ? (
             // 分栏下的选中指示器。环用 maxWidth/maxHeight: infinity 撑满「卡片外层」，

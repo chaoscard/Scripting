@@ -12,6 +12,7 @@ import {
 import { triggerHaptic } from "../../platform/haptics"
 import { sheetTopBar } from "./pageChrome"
 import { SheetScaffold } from "./SheetScaffold"
+import { shadowAura } from "./shadow"
 
 interface FeatureItem {
   id: string
@@ -136,7 +137,7 @@ export function FeatureHighlightsSheet(props: { onClose: () => void }) {
                 frame={{ width: 50, height: 50 }}
                 background="systemYellow"
                 clipShape={{ type: "rect", cornerRadius: 15 }}
-                shadow={{ color: "rgba(255, 179, 0, 0.3)", radius: 8, y: 3 }}
+                shadow={shadowAura("rgba(255, 179, 0, 0.3)", 8, 3)}
               >
                 <Image
                   systemName="lightbulb.fill"

@@ -18,6 +18,7 @@ import {
   useState,
 } from "scripting"
 import { appGlass } from "./glass"
+import { shadowCard, shadowSelected } from "./shadow"
 import { AppNavigationLink, useDualRoute } from "../DualRouteContext"
 import { useNavigationZoom } from "../NavigationZoomContext"
 import { CachedImage } from "./CachedImage"
@@ -387,11 +388,7 @@ export function NovelCard(props: {
             onAppear={handleAppear}
             alignment="top"
             glassEffect={appGlass({ type: "rect", cornerRadius: 14 })}
-            shadow={
-              isSelected
-                ? { color: "accentColor", radius: 10, y: 0 }
-                : { color: "#0000000F", radius: 18, y: 8 }
-            }
+            shadow={isSelected ? shadowSelected : shadowCard}
             overlay={
               isSelected ? (
                 <RoundedRectangle

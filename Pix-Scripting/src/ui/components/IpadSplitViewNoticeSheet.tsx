@@ -13,6 +13,7 @@ import {
 import { triggerHaptic } from "../../platform/haptics"
 import { sheetTopBar } from "./pageChrome"
 import { SheetScaffold } from "./SheetScaffold"
+import { shadowAura } from "./shadow"
 import { loadSettings, updateSettings } from "../../store/settings"
 
 interface FeatureItem {
@@ -113,7 +114,7 @@ export function IpadSplitViewNoticeSheet(props: { onClose: () => void }) {
                 frame={{ width: 52, height: 52 }}
                 background="systemBlue"
                 clipShape={{ type: "rect", cornerRadius: 16 }}
-                shadow={{ color: "rgba(0, 122, 255, 0.32)", radius: 10, y: 3 }}
+                shadow={shadowAura("rgba(0, 122, 255, 0.32)", 10, 3)}
               >
                 <Image
                   systemName="rectangle.split.2x1"

@@ -15,6 +15,7 @@ import {
 } from "scripting"
 import { session } from "../api/session"
 import { appGlassNoTint } from "./components/glass"
+import { shadowFloat } from "./components/shadow"
 import {
   addBookmark,
   illustrationDetail,
@@ -1771,7 +1772,7 @@ export function FloatingGlassCapsuleContainer(props: {
         padding={{ horizontal: 16, vertical: 8 }}
         glassEffect={appGlassNoTint("capsule")}
         contentShape="capsule"
-        shadow={{ color: "#0000002E", radius: 10, y: 3 }}
+        shadow={shadowFloat}
         background={
           // 用背景测量：背景不参与布局尺寸计算，因此不会影响胶囊自身外观
           <GeometryReader>

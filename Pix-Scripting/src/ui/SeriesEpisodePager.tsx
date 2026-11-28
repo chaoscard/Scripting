@@ -9,6 +9,7 @@ import {
   ZStack,
 } from "scripting"
 import { appInteractiveGlass } from "./components/glass"
+import { shadowFloat } from "./components/shadow"
 import {
   fetchSeriesNav,
   getCachedSeriesNav,
@@ -239,7 +240,7 @@ export function SeriesEpisodePager(props: {
             frame={{ width: 44, height: 44 }}
             glassEffect={appInteractiveGlass("circle")}
             contentShape="circle"
-            shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+            shadow={shadowFloat}
           >
             <Image
               systemName="chevron.left"
@@ -263,7 +264,7 @@ export function SeriesEpisodePager(props: {
           padding={{ horizontal: 16, vertical: 11 }}
           glassEffect={appInteractiveGlass("capsule")}
           contentShape="capsule"
-          shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+          shadow={shadowFloat}
         >
           <Image
             systemName="books.vertical"
@@ -292,7 +293,7 @@ export function SeriesEpisodePager(props: {
             frame={{ width: 44, height: 44 }}
             glassEffect={appInteractiveGlass("circle")}
             contentShape="circle"
-            shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+            shadow={shadowFloat}
           >
             <Image
               systemName="chevron.right"

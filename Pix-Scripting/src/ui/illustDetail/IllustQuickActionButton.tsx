@@ -10,6 +10,7 @@ import type { PixivIllustration } from "../../types"
 import type { FollowRestrict } from "../../store/userFollow"
 import { requestPixivRoute } from "../../store/routeNavigation"
 import { appInteractiveGlass } from "../components/glass"
+import { shadowFloat } from "../components/shadow"
 
 export interface IllustQuickActionButtonProps {
   illust: PixivIllustration | null
@@ -218,7 +219,7 @@ export function IllustQuickActionButton(props: IllustQuickActionButtonProps) {
           frame={{ width: 46, height: 46 }}
           glassEffect={appInteractiveGlass("circle")}
           contentShape="circle"
-          shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+          shadow={shadowFloat}
         >
           <Image
             systemName={iconName}

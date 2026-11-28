@@ -25,6 +25,7 @@ import { searchAutocomplete } from "../api/pixiv"
 import { session } from "../api/session"
 import type { PixivAutocompleteTag } from "../types"
 import { appGlass } from "./components/glass"
+import { shadowCard } from "./components/shadow"
 import {
   PAGE_TOOLBAR_BACKGROUND,
   PAGE_TOOLBAR_BACKGROUND_VISIBILITY,
@@ -497,7 +498,7 @@ export function HistoryView() {
             spacing={0}
             glassEffect={appGlass({ type: "rect", cornerRadius: 14 })}
             clipShape={{ type: "rect", cornerRadius: 14 }}
-            shadow={{ color: "#00000028", radius: 10, y: 3 }}
+            shadow={shadowCard}
             frame={{ maxWidth: "infinity" }}
           >
             {tagSuggestions.map((item, index) => (

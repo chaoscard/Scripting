@@ -15,6 +15,7 @@ import {
   useState,
 } from "scripting"
 import { appGlass } from "./components/glass"
+import { shadowCard } from "./components/shadow"
 import { AppNavigationLink, useDualRoute } from "./DualRouteContext"
 import {
   notificationViewMore,
@@ -280,7 +281,7 @@ function NotificationRow(props: {
       alignment="top"
       padding={6}
       glassEffect={appGlass({ type: "rect", cornerRadius: 14 })}
-      shadow={{ color: "#0000000F", radius: 18, y: 8 }}
+      shadow={shadowCard}
       frame={{ maxWidth: "infinity", alignment: "leading" }}
     >
       {/* 封面：复用小说卡片封面规范（68×96 竖版 0.71 比例，8px 同心圆角） */}

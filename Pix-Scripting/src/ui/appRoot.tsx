@@ -22,6 +22,7 @@ import {
   useState,
 } from "scripting"
 import { session } from "../api/session"
+import { shadowText } from "./components/shadow"
 import { loadSettings, onSettingsChanged, updateSettings, type AppSettings } from "../store/settings"
 import { ResponsiveContainer, useLayoutMetrics } from "./Hooks"
 import { SPLIT_SHELL_MIN_WIDTH, SplitShell } from "./SplitShell"
@@ -116,7 +117,7 @@ function LaunchExperienceView() {
           font={{ name: getSessionBrandFont(), size: 38 }}
           fontWeight="heavy"
           foregroundStyle="white"
-          shadow={{ color: "rgba(0, 0, 0, 0.32)", radius: 10, y: 3 }}
+          shadow={shadowText}
           lineLimit={1}
           minScaleFactor={0.6}
         >

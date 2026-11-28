@@ -25,6 +25,7 @@ import {
   type VirtualNode,
 } from "scripting"
 import { appGlass } from "../components/glass"
+import { shadowAura } from "../components/shadow"
 import type { PixivIllustration } from "../../types"
 import {
   cleanHtmlCaption,
@@ -101,7 +102,7 @@ function GoogleSparklesLoading() {
         endAngle: { type: "degrees", value: angleValue + 360 },
       }}
       clipShape={{ type: "capsule", style: "continuous" }}
-      shadow={{ color: current.shadow, radius: 14, x: 0, y: 0 }}
+      shadow={shadowAura(current.shadow, 14, 0)}
       animation={{
         animation: Animation.smooth({ duration: 0.4 }),
         value: phase,

@@ -25,6 +25,7 @@ import {
   ZStack,
 } from "scripting"
 import { appGlass, appInteractiveGlass, appThemeColor } from "./components/glass"
+import { shadowCard } from "./components/shadow"
 import {
   PAGE_TOOLBAR_BACKGROUND,
   PAGE_TOOLBAR_BACKGROUND_VISIBILITY,
@@ -1668,7 +1669,7 @@ export function SearchView(props: {
               spacing={0}
               glassEffect={appGlass({ type: "rect", cornerRadius: 14 })}
               clipShape={{ type: "rect", cornerRadius: 14 }}
-              shadow={{ color: "#00000028", radius: 10, y: 3 }}
+              shadow={shadowCard}
               frame={{ maxWidth: "infinity" }}
             >
               {/* 分支 A：尚未输入关键词，展示搜索历史记录（仅 iPhone） */}

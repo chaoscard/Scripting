@@ -8,6 +8,7 @@ import {
   useState,
 } from "scripting"
 import { appGlass, appThemeColor } from "./glass"
+import { shadowAura } from "./shadow"
 import { onSettingsChanged } from "../../store/settings"
 import { getSessionBrandFont } from "./brandFont"
 
@@ -108,7 +109,7 @@ export function DynamicIslandBrandCapsule() {
           }}
         />
       }
-      shadow={{ color: "rgba(0, 0, 0, 0.12)", radius: 4, y: 1 }}
+      shadow={shadowAura("rgba(0, 0, 0, 0.12)", 4, 1)}
       position={{
         x: Device.screen.width / 2,
         y: islandCenterY,

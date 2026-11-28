@@ -20,6 +20,7 @@ import { CachedImage, PageCountBadge } from "./CachedImage"
 import { BookmarkButton, BookmarkDetailSheet } from "./BookmarkDetailSheet"
 import { BlockWorkSheet } from "./BlockWorkSheet"
 import { appGlass } from "./glass"
+import { shadowCard, shadowSelected } from "./shadow"
 import { formatNumber } from "./formatUtils"
 import { useIllustBookmark } from "../Hooks"
 import { isUserFollowed, notifyUserFollowChanged } from "../../store/userFollow"
@@ -287,11 +288,7 @@ export function IllustCard(props: {
         onAppear={handleAppear}
         padding={4}
         glassEffect={appGlass({ type: "rect", cornerRadius: hero ? 16 : 14 })}
-        shadow={
-          isSelected
-            ? { color: "accentColor", radius: 10, y: 0 }
-            : { color: "#0000000F", radius: hero ? 20 : 18, y: hero ? 10 : 8 }
-        }
+        shadow={isSelected ? shadowSelected : shadowCard}
         overlay={
           isSelected ? (
             // 分栏下的选中指示器（仅 canSplit 时 isSelected 才可能为 true）。
