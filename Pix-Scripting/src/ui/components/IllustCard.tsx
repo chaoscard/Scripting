@@ -21,7 +21,7 @@ import { BookmarkButton, BookmarkDetailSheet } from "./BookmarkDetailSheet"
 import { BlockWorkSheet } from "./BlockWorkSheet"
 import { appGlass } from "./glass"
 import { formatNumber } from "./formatUtils"
-import { useIllustBookmark, useUserFollow } from "../Hooks"
+import { useIllustBookmark } from "../Hooks"
 import { isUserFollowed, notifyUserFollowChanged } from "../../store/userFollow"
 import { cacheIllust } from "../../store/illustCache"
 import { loadSettings, getDownloadImageQuality, onSettingsChanged } from "../../store/settings"
@@ -32,6 +32,7 @@ import { session } from "../../api/session"
 import { cardThumbUrlOf, heroCardThumbUrlOf } from "../../image/imageLoader"
 import type { PixivIllustration } from "../../types"
 import { triggerHaptic } from "../../platform/haptics"
+import { requestPixivRoute } from "../../store/routeNavigation"
 
 export const FLOW_HORIZONTAL_PADDING = 12
 export const FLOW_COLUMN_SPACING = 12
@@ -91,6 +92,8 @@ export function IllustCard(props: {
   cornerBadge?: any
   footerText?: string
   contextMenu?: any
+  /** 隐藏长按菜单的「查看主页」（用于用户主页自身的作品流，避免重复压入同一页） */
+  hideViewProfile?: boolean
 }) {
   const {
     illust,
@@ -105,12 +108,11 @@ export function IllustCard(props: {
     cornerBadge,
     footerText,
     contextMenu,
+    hideViewProfile = false,
   } = props
   cacheIllust(illust)
   const [bookmarked, setBookmarked] = useIllustBookmark(illust.id, illust.is_bookmarked)
-  const [followed, setFollowed] = useUserFollow(illust.user?.id ?? 0, illust.user?.is_followed ?? false)
   const [bookmarkBusy, setBookmarkBusy] = useState(false)
-  const [followBusy, setFollowBusy] = useState(false)
   const [showBookmarkDetail, setShowBookmarkDetail] = useState(false)
   const [showBlockSheet, setShowBlockSheet] = useState(false)
   const { isItemActive } = useDualRoute()
@@ -239,47 +241,22 @@ export function IllustCard(props: {
     }
   }, [illust, downloading])
 
-  const isOwnUser = Boolean(
-    session.userID && illust.user && String(illust.user.id) === String(session.userID)
-  )
-
-  const handleFollowUser = useCallback(async () => {
-    if (!illust.user || followed || followBusy) return
-    setFollowBusy(true)
-    triggerHaptic("light")
-    try {
-      await session.call((token) => followUser(illust.user.id, "public", token))
-      setFollowed(true)
-      triggerHaptic("success")
-    } catch (err: any) {
-      console.log("IllustCard followUser error:", err?.message ?? err)
-    } finally {
-      setFollowBusy(false)
-    }
-  }, [illust.user, followed, followBusy, setFollowed])
-
   const resolvedContextMenu = useMemo(
     () =>
       renderIllustContextMenu(
         illust,
         downloading,
         handleDownload,
-        followed,
-        isOwnUser,
-        followBusy,
-        handleFollowUser,
         () => setShowBlockSheet(true),
-        contextMenu
+        contextMenu,
+        hideViewProfile
       ),
     [
       illust,
       downloading,
       handleDownload,
-      followed,
-      isOwnUser,
-      followBusy,
-      handleFollowUser,
       contextMenu,
+      hideViewProfile,
     ]
   )
 
@@ -470,13 +447,11 @@ function renderIllustContextMenu(
   illust: PixivIllustration,
   downloading: boolean,
   onDownload: () => void,
-  followed: boolean,
-  isOwnUser: boolean,
-  followBusy: boolean,
-  onFollowUser: () => void,
   onOpenBlockSheet: () => void,
-  customContextMenu?: any
+  customContextMenu?: any,
+  hideViewProfile = false
 ) {
+  const authorId = illust.user?.id
   const pageCount = illust.page_count ?? 1
   const ugoiraFormat = loadSettings().ugoiraExportFormat ?? "mp4"
   const downloadTitle =
@@ -508,12 +483,11 @@ function renderIllustContextMenu(
         disabled={downloading}
         action={onDownload}
       />
-      {!followed && !isOwnUser && illust.user ? (
+      {!hideViewProfile && authorId ? (
         <Button
-          title={followBusy ? "关注中…" : "关注作者"}
-          systemImage="person.badge.plus"
-          disabled={followBusy}
-          action={onFollowUser}
+          title="查看主页"
+          systemImage="person.crop.circle"
+          action={() => void requestPixivRoute(`user:${authorId}`)}
         />
       ) : null}
       {seriesID ? (

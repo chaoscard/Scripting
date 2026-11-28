@@ -44,6 +44,8 @@ export interface IllustFlowFeedProps {
     index: number,
   ) => any
   bottomInset?: number
+  /** 透传给卡片：隐藏「查看主页」（用户主页自身的作品流用） */
+  hideViewProfile?: boolean
 }
 
 function distributeFlowItems(
@@ -131,6 +133,7 @@ export function IllustFlowFeed(props: IllustFlowFeedProps) {
           cornerBadge={props.cornerBadgeOf?.(illust, index)}
           footerText={props.footerTextOf?.(illust, index)}
           contextMenu={props.contextMenuOf?.(illust, index)}
+          hideViewProfile={props.hideViewProfile}
         />
       )
       const triggerView = props.hasMore && triggerAnchor ? (
@@ -166,6 +169,7 @@ export function IllustFlowFeed(props: IllustFlowFeedProps) {
       props.cornerBadgeOf,
       props.footerTextOf,
       props.contextMenuOf,
+      props.hideViewProfile,
     ]
   )
 
@@ -187,6 +191,7 @@ export function IllustFlowFeed(props: IllustFlowFeedProps) {
           cornerBadge={props.cornerBadgeOf?.(heroItem, 0)}
           footerText={props.footerTextOf?.(heroItem, 0)}
           contextMenu={props.contextMenuOf?.(heroItem, 0)}
+          hideViewProfile={props.hideViewProfile}
         />
       </VStack>
     )
@@ -197,6 +202,7 @@ export function IllustFlowFeed(props: IllustFlowFeedProps) {
     props.cornerBadgeOf,
     props.footerTextOf,
     props.contextMenuOf,
+    props.hideViewProfile,
   ])
 
   return (

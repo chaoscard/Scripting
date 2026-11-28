@@ -667,6 +667,7 @@ function UserWorksFeed(props: {
           loadMoreError={illustPaged.loadMoreError}
           onRetryLoadMore={illustPaged.retryLoadMore}
           contextMenuOf={illustContextMenuOf}
+          hideViewProfile={true}
         />
       </VStack>
     )
@@ -700,6 +701,7 @@ function UserWorksFeed(props: {
           loadMoreError={mangaPaged.loadMoreError}
           onRetryLoadMore={mangaPaged.retryLoadMore}
           contextMenuOf={illustContextMenuOf}
+          hideViewProfile={true}
         />
       </VStack>
     )
@@ -730,6 +732,7 @@ function UserWorksFeed(props: {
           novel={novel}
           priority={index}
           contextMenu={novelContextMenuOf(novel)}
+          hideViewProfile={true}
         />
       ))}
       <LoadMoreTrigger

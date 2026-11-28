@@ -302,12 +302,13 @@ function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string {
 
   const bodyParts: string[] = []
   let currentPage = 1
+  const firstChunk = chunks[0]
 
   for (const chunk of chunks) {
     if (chunk.type === "newpage") {
       currentPage = chunk.page ?? 1
       bodyParts.push(
-        `<div id="${chunk.id}" class="novel-chunk page-divider" data-page="${chunk.page ?? 1}" data-chunk-id="${chunk.id}">
+        `<div id="${chunk.id}" class="novel-chunk page-divider${chunk === firstChunk ? " page-divider-first" : ""}" data-page="${chunk.page ?? 1}" data-chunk-id="${chunk.id}">
           <span class="page-badge">第 ${chunk.page ?? 1} 页</span>
         </div>`
       )
@@ -534,6 +535,11 @@ ${THEME_CSS_VARS}
     align-items: center;
     justify-content: center;
     gap: 12px;
+  }
+  /* 正文首个分页标记（多页小说的第 1 页）：上边距压到 12px，
+     避免正文顶端凭空多出 36px 空白；仅横排版生效，竖排版无此定义。 */
+  .page-divider-first {
+    margin-top: 12px;
   }
   .page-divider::before, .page-divider::after {
     content: "";
@@ -1016,12 +1022,13 @@ function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
 
   const bodyParts: string[] = []
   let currentPage = 1
+  const firstChunk = chunks[0]
 
   for (const chunk of chunks) {
     if (chunk.type === "newpage") {
       currentPage = chunk.page ?? 1
       bodyParts.push(
-        `<div id="${chunk.id}" class="novel-chunk page-divider" data-page="${chunk.page ?? 1}" data-chunk-id="${chunk.id}">
+        `<div id="${chunk.id}" class="novel-chunk page-divider${chunk === firstChunk ? " page-divider-first" : ""}" data-page="${chunk.page ?? 1}" data-chunk-id="${chunk.id}">
           <span class="page-badge">第 ${chunk.page ?? 1} 页</span>
         </div>`
       )

@@ -390,6 +390,7 @@ export function UserWorksFeedSection(props: {
           loadMoreError={illustPaged.loadMoreError}
           onRetryLoadMore={illustPaged.retryLoadMore}
           contextMenuOf={illustContextMenuOf}
+          hideViewProfile={true}
         />
       </VStack>
     )
@@ -431,6 +432,7 @@ export function UserWorksFeedSection(props: {
           loadMoreError={mangaPaged.loadMoreError}
           onRetryLoadMore={mangaPaged.retryLoadMore}
           contextMenuOf={illustContextMenuOf}
+          hideViewProfile={true}
         />
       </VStack>
     )
@@ -465,6 +467,7 @@ export function UserWorksFeedSection(props: {
           novel={novel}
           priority={index}
           contextMenu={novelContextMenuOf(novel)}
+          hideViewProfile={true}
         />
       ))}
       <LoadMoreTrigger

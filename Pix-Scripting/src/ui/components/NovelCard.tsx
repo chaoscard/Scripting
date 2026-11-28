@@ -13,7 +13,6 @@ import {
   VStack,
   ZStack,
   useCallback,
-  useEffect,
   useMemo,
   useRef,
   useState,
@@ -45,6 +44,7 @@ import { novelThumbUrlOf } from "../../image/imageLoader"
 import { cacheNovel } from "../../store/novelCache"
 import type { PixivNovel } from "../../types"
 import { triggerHaptic } from "../../platform/haptics"
+import { requestPixivRoute } from "../../store/routeNavigation"
 function NovelStatItem(props: {
   icon?: string
   text: string | number
@@ -79,6 +79,8 @@ export function NovelCard(props: {
   showEpisodeNumber?: boolean
   showSeriesTitle?: boolean
   contextMenu?: any
+  /** 隐藏长按菜单的「查看主页」（用于用户主页自身的作品流，避免重复压入同一页） */
+  hideViewProfile?: boolean
 }) {
   const {
     novel,
@@ -90,6 +92,7 @@ export function NovelCard(props: {
     showEpisodeNumber = true,
     showSeriesTitle = true,
     contextMenu,
+    hideViewProfile = false,
   } = props
 
   if (markerPage != null && markerPage > 0) {
@@ -198,33 +201,8 @@ export function NovelCard(props: {
     novel.cover?.urls?.["480mw"] ??
     null
 
-  const [followed, setFollowed] = useState(
-    () => isUserFollowed(novel.user.id) ?? novel.user.is_followed ?? false
-  )
-  const [followBusy, setFollowBusy] = useState(false)
-  const isOwnUser = session.userID === novel.user.id
   const [downloadingEpub, setDownloadingEpub] = useState(false)
   const [showBlockSheet, setShowBlockSheet] = useState(false)
-
-  useEffect(() => {
-    const next = isUserFollowed(novel.user.id) ?? novel.user.is_followed ?? false
-    if (next !== followed) setFollowed(next)
-  }, [novel.user.id, novel.user.is_followed])
-
-  async function handleFollowUser() {
-    if (followBusy || followed || isOwnUser) return
-    triggerHaptic("medium")
-    setFollowBusy(true)
-    try {
-      await session.call((token) => followUser(novel.user.id, "public", token))
-      notifyUserFollowChanged(novel.user.id, true, "public")
-      setFollowed(true)
-    } catch {
-      // 保持当前状态
-    } finally {
-      setFollowBusy(false)
-    }
-  }
 
   async function handleDownloadNovel() {
     if (downloadingEpub) return
@@ -301,6 +279,7 @@ export function NovelCard(props: {
   }
 
   const resolvedContextMenu = useMemo(() => {
+    const authorId = novel.user?.id
     const defaultMenuItems = (
       <Group>
         <Button
@@ -309,12 +288,11 @@ export function NovelCard(props: {
           disabled={downloadingEpub}
           action={() => void handleDownloadNovel()}
         />
-        {!followed && !isOwnUser && novel.user ? (
+        {!hideViewProfile && authorId ? (
           <Button
-            title={followBusy ? "关注中…" : "关注作者"}
-            systemImage="person.badge.plus"
-            disabled={followBusy}
-            action={() => void handleFollowUser()}
+            title="查看主页"
+            systemImage="person.crop.circle"
+            action={() => void requestPixivRoute(`user:${authorId}`)}
           />
         ) : null}
         {seriesID ? (
@@ -373,14 +351,12 @@ export function NovelCard(props: {
     }
   }, [
     downloadingEpub,
-    followed,
-    isOwnUser,
-    followBusy,
     novel.id,
     novel.user,
     novel.title,
     seriesID,
     contextMenu,
+    hideViewProfile,
   ])
 
   return (

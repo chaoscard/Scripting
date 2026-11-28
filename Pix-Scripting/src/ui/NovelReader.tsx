@@ -330,6 +330,13 @@ export function parseNovelToChunks(
     flushTextBuffer(state)
   }
 
+  // 多页小说补上第 1 页标记：解析器的 pageIndex 从 1 起步，只有 [newpage] 才产出
+  // newpage 节点，导致第一页没有任何页码指示。插入发生在所有 chunk id 生成之后，
+  // 不会改动既有 chunk-N 编号（历史阅读进度与书签仍可定位）；单页小说不插。
+  if (state.items.some((item) => item.type === "newpage")) {
+    state.items.unshift({ type: "newpage", id: "page-1", page: 1 })
+  }
+
   return state.items
 }
 
@@ -341,14 +348,19 @@ export interface NovelPageBlock {
 export function groupChunksByPage(chunks: NovelChunkItem[]): NovelPageBlock[] {
   if (chunks.length === 0) return []
   const pages: NovelPageBlock[] = []
-  let currentBlock: NovelPageBlock = { page: 1, items: [] }
-  pages.push(currentBlock)
+  let currentBlock: NovelPageBlock | null = null
 
   for (const chunk of chunks) {
     if (chunk.type === "newpage") {
+      // 首项就是 newpage 时（多页小说补出的 page-1），不能再预推一个空块，
+      // 否则页数会凭空 +1。
       currentBlock = { page: chunk.page ?? 1, items: [chunk] }
       pages.push(currentBlock)
     } else {
+      if (!currentBlock) {
+        currentBlock = { page: 1, items: [] }
+        pages.push(currentBlock)
+      }
       currentBlock.items.push(chunk)
     }
   }
@@ -1845,29 +1857,7 @@ export function NovelReaderView(props: {
       {/* 顶部锚点 */}
       <VStack key="novel-top-anchor" frame={{ height: 0 }} />
 
-      {/* 第一页且第一页是书签时显示书签提示 */}
-      {currentBlock.page === 1 && markerPage === 1 ? (
-        <HStack
-          key="novel-marker-top-hint"
-          spacing={12}
-          padding={{ horizontal: 16, vertical: 14 }}
-          alignment="center"
-          frame={{ maxWidth: "infinity" }}
-        >
-          <VStack frame={{ maxWidth: "infinity" }}>
-            <Divider />
-          </VStack>
-          <HStack spacing={4} alignment="center">
-            <Image systemName="book.pages.fill" font="footnote" foregroundStyle="systemBlue" />
-            <Text font="footnote" fontWeight="bold" foregroundStyle="systemBlue">
-              第 1 页（书签）
-            </Text>
-          </HStack>
-          <VStack frame={{ maxWidth: "infinity" }}>
-            <Divider />
-          </VStack>
-        </HStack>
-      ) : null}
+      {/* 第 1 页的书签样式由 page-1 分页节点统一渲染（与第 2 页及以上一致），此处不再单独提示 */}
 
       {/* 渲染当前页的内容，每个分块挂载精准 key (SwiftUI 节点标识符)，直接作为 scrollTargetLayout 的直接子节点，支持 ScrollViewReader 0ms 精确定位与实时进度感知 */}
       {currentBlock.items.map((item) => (
