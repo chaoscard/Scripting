@@ -116,7 +116,7 @@ export function NovelTypographySheet(props: { onClose?: () => void }) {
   const accentColor = (customTint ?? "systemBlue") as Color
 
   return (
-    <SheetScaffold detents={sheetDetents([0.65, "large"])} tint={customTint}>
+    <SheetScaffold detents={sheetDetents([0.6, "large"])} tint={customTint}>
       <ScrollView
         {...sheetTopBar()}
         navigationTitle="版式"

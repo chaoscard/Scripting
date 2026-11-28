@@ -135,6 +135,15 @@ export function RankingAdvancedSheet(props: {
   const minTimestamp = useMemo(() => new Date("2007-09-09").getTime(), [])
   const maxTimestamp = useMemo(() => getYesterdayTimestamp(), [])
 
+  // 与高级搜索同一口径：0 / NaN / 越界值一律夹进 [minTimestamp, maxTimestamp]，
+  // 保证 DatePicker 的 value 永远落在 startDate…endDate 之间。
+  const safeSelectedTimestamp =
+    typeof selectedTimestamp === "number" &&
+    Number.isFinite(selectedTimestamp) &&
+    selectedTimestamp > 0
+      ? Math.max(minTimestamp, Math.min(selectedTimestamp, maxTimestamp))
+      : maxTimestamp
+
   // 获取当前分类下可见的有效榜单
   const visibleOptions = useMemo<ReadonlyArray<RankingOptionDef>>(() => {
     let all: ReadonlyArray<RankingOptionDef>
@@ -172,10 +181,7 @@ export function RankingAdvancedSheet(props: {
   }
 
   function handleApply() {
-    const clampedTimestamp = Math.max(
-      minTimestamp,
-      Math.min(selectedTimestamp, maxTimestamp)
-    )
+    const clampedTimestamp = safeSelectedTimestamp
     const formattedDate = formatDateToPixivDate(clampedTimestamp)
     onApply({
       category,
@@ -185,7 +191,7 @@ export function RankingAdvancedSheet(props: {
     })
   }
 
-  const currentDateFormatted = formatDateToPixivDate(selectedTimestamp)
+  const currentDateFormatted = formatDateToPixivDate(safeSelectedTimestamp)
 
   return (
     <SheetScaffold detents={["large"]}>
@@ -271,9 +277,9 @@ export function RankingAdvancedSheet(props: {
             title="选择日期"
             displayedComponents={["date"]}
             datePickerStyle="graphical"
-            value={selectedTimestamp}
+            value={safeSelectedTimestamp}
             onChanged={(val) => {
-              setSelectedTimestamp(val)
+              setSelectedTimestamp(Math.max(minTimestamp, Math.min(val, maxTimestamp)))
             }}
             startDate={minTimestamp}
             endDate={maxTimestamp}

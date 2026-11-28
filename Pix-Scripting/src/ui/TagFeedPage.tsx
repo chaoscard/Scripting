@@ -60,6 +60,13 @@ function SearchAdvancedSheet(props: any): any {
   return <Comp {...props} />
 }
 
+// 日期三件套与搜索页保持同一构造口径：一律用真实时间戳，禁止用 0 当「未设置」哨兵，
+// 否则 DatePicker 的 startDate（2007-09-09）会大于 endDate（1970-01-01），原生断言直接闪退。
+function getDefaultAdvancedSearchParams(...args: any[]): any {
+  const mod = require("./searchAdvancedSheet")
+  return mod.getDefaultAdvancedSearchParams(...args)
+}
+
 function formatPixivDate(timestamp: number): string {
   if (!timestamp) return ""
   const d = new Date(timestamp)
@@ -69,45 +76,23 @@ function formatPixivDate(timestamp: number): string {
   return `${y}-${m}-${day}`
 }
 
-function defaultTagIllustAdvancedParams(tag: string): AdvancedSearchParams {
-  const settings = loadSettings()
+function defaultTagAdvancedParams(
+  tag: string,
+  scope: "illust" | "novel"
+): AdvancedSearchParams {
+  // word / category / scope / target / sort / mediaFilter / bookmarkThreshold /
+  // useDateRange / startDate / endDate / startTimestamp / endTimestamp /
+  // includeR18 / includeR18G / includeAI 全部由搜索页同一构造器产生。
+  const base: AdvancedSearchParams = getDefaultAdvancedSearchParams(
+    scope,
+    tag,
+    "all"
+  )
   return {
-    word: tag,
-    category: "all_illust",
-    scope: "illust",
+    ...base,
+    // 保留标签页的业务语义：只搜标签完全一致，范围锁在插画或小说。
+    category: scope === "novel" ? "novel" : "all_illust",
     target: "exact_match_for_tags",
-    sort: "date_desc",
-    mediaFilter: "all",
-    bookmarkThreshold: 0,
-    useDateRange: false,
-    startDate: "",
-    endDate: "",
-    startTimestamp: 0,
-    endTimestamp: 0,
-    includeR18: settings.showR18,
-    includeR18G: settings.showR18 && settings.showR18G,
-    includeAI: settings.showAI,
-  }
-}
-
-function defaultTagNovelAdvancedParams(tag: string): AdvancedSearchParams {
-  const settings = loadSettings()
-  return {
-    word: tag,
-    category: "novel",
-    scope: "novel",
-    target: "exact_match_for_tags",
-    sort: "date_desc",
-    mediaFilter: "all",
-    bookmarkThreshold: 0,
-    useDateRange: false,
-    startDate: "",
-    endDate: "",
-    startTimestamp: 0,
-    endTimestamp: 0,
-    includeR18: settings.showR18,
-    includeR18G: settings.showR18 && settings.showR18G,
-    includeAI: settings.showAI,
   }
 }
 
@@ -131,7 +116,7 @@ function TagIllustFeed(props: { tag: string }) {
   const { tag } = props
 
   const [advancedParams, setAdvancedParams] = useState<AdvancedSearchParams>(() =>
-    defaultTagIllustAdvancedParams(tag)
+    defaultTagAdvancedParams(tag, "illust")
   )
   const [isAdvancedPresented, setIsAdvancedPresented] = useState(false)
 
@@ -313,6 +298,7 @@ function TagIllustFeed(props: { tag: string }) {
             currentParams={advancedParams}
             settings={loadSettings()}
             lockScope="illust"
+            defaultTarget="exact_match_for_tags"
             onApply={(params: AdvancedSearchParams) => {
               setAdvancedParams(params)
               setIsAdvancedPresented(false)
@@ -372,7 +358,7 @@ function TagNovelFeed(props: { tag: string }) {
   const { tag } = props
 
   const [advancedParams, setAdvancedParams] = useState<AdvancedSearchParams>(() =>
-    defaultTagNovelAdvancedParams(tag)
+    defaultTagAdvancedParams(tag, "novel")
   )
   const [isAdvancedPresented, setIsAdvancedPresented] = useState(false)
 
@@ -546,6 +532,7 @@ function TagNovelFeed(props: { tag: string }) {
             currentParams={advancedParams}
             settings={loadSettings()}
             lockScope="novel"
+            defaultTarget="exact_match_for_tags"
             onApply={(params: AdvancedSearchParams) => {
               setAdvancedParams(params)
               setIsAdvancedPresented(false)

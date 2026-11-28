@@ -123,13 +123,21 @@ export function normalizeHistoryEntries(
   fallbackTime = Date.now()
 ): SearchHistoryEntry[] {
   if (!Array.isArray(rawList)) return []
+  // 兜底时间必须是正数：0 / 负数 / NaN 一律退回当前时刻，
+  // 否则旧格式迁移会写出 0、-1000、-2000 这类时间戳，排序与墓碑比对都会失真。
+  const baseTime =
+    typeof fallbackTime === "number" &&
+    Number.isFinite(fallbackTime) &&
+    fallbackTime > 0
+      ? fallbackTime
+      : Date.now()
   const result: SearchHistoryEntry[] = []
   const seen = new Set<string>()
 
   for (let i = 0; i < rawList.length; i++) {
     const item = rawList[i]
     let query = ""
-    let searchedAt = fallbackTime - i * 1000
+    let searchedAt = baseTime - i * 1000
     let translatedName: string | null = null
 
     if (typeof item === "string") {
@@ -172,7 +180,10 @@ export function getFullSearchHistoryStore(): SearchHistoryStore {
       const parsed = JSON.parse(raw)
       if (parsed && typeof parsed === "object") {
         if (Array.isArray(parsed.illust) || Array.isArray(parsed.novel) || Array.isArray(parsed.user)) {
-          const fallback = typeof parsed.updatedAt === "number" ? parsed.updatedAt : Date.now()
+          const fallback =
+            typeof parsed.updatedAt === "number" && parsed.updatedAt > 0
+              ? parsed.updatedAt
+              : Date.now()
           const tombstones =
             parsed.tombstones && typeof parsed.tombstones === "object" ? { ...parsed.tombstones } : undefined
           const clearBefore =
@@ -222,7 +233,10 @@ export function getFullSearchHistoryStore(): SearchHistoryStore {
 }
 
 export function replaceSearchHistoryStore(store: SearchHistoryStore, persist = true): void {
-  const fallback = typeof store.updatedAt === "number" ? store.updatedAt : Date.now()
+  const fallback =
+    typeof store.updatedAt === "number" && store.updatedAt > 0
+      ? store.updatedAt
+      : Date.now()
   const tombstones = store.tombstones ? { ...store.tombstones } : undefined
   const clearBefore = store.clearBefore ? { ...store.clearBefore } : undefined
   cachedSearchHistory = {

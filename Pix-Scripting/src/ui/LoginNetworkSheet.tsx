@@ -19,7 +19,7 @@ import {
   type AppSettings,
 } from "../store/settings"
 import { triggerHaptic } from "../platform/haptics"
-import { sheetTopBar } from "./components/pageChrome"
+import { sheetDetents, sheetTopBar } from "./components/pageChrome"
 import { SheetScaffold } from "./components/SheetScaffold"
 
 export function LoginNetworkSheet(props: { onClose: () => void }) {
@@ -45,7 +45,7 @@ export function LoginNetworkSheet(props: { onClose: () => void }) {
   }
 
   return (
-    <SheetScaffold>
+    <SheetScaffold detents={sheetDetents(["large"])}>
       <List
         {...sheetTopBar()}
         navigationTitle="网络连接"
