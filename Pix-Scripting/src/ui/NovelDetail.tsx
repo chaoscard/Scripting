@@ -1354,6 +1354,16 @@ export function NovelDetailView(props: { novelID: number }) {
                           : []),
                       ]),
                   <Menu label={<Image systemName="ellipsis.circle" />}>
+                    {/* iPad 分栏兜底：开关关着时底部不渲染浮球，改从「更多」进入 */}
+                    {isSplitViewActive && !immersiveReaderEnabled ? (
+                      <Button
+                        title="沉浸阅读"
+                        systemImage="arrow.up.left.and.arrow.down.right"
+                        disabled={!text}
+                        action={() => setShowImmersiveReader(true)}
+                      />
+                    ) : null}
+                    {isSplitViewActive && !immersiveReaderEnabled ? <Divider /> : null}
                     {!isAppleMusic && isFullScreenPad && !hasFreedSlot ? (
                       <Button
                         title="主页"
@@ -1958,7 +1968,8 @@ export function NovelDetailView(props: { novelID: number }) {
               }}
             />
           ),
-          isPresented: immersiveReaderEnabled && showImmersiveReader && Boolean(text),
+          isPresented:
+            (immersiveReaderEnabled || isSplitViewActive) && showImmersiveReader && Boolean(text),
           onChanged: setShowImmersiveReader,
         }}
       />
