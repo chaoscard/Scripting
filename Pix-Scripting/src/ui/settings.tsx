@@ -44,6 +44,7 @@ import { FeatureHighlightsSheet } from "./components/FeatureHighlightsSheet"
 import { IpadSplitViewNoticeSheet } from "./components/IpadSplitViewNoticeSheet"
 import { DEFAULT_GLASS_TINT_COLOR, DEFAULT_GLASS_TINT_STRENGTH } from "./components/glass"
 import {
+  CACHE_LIMIT_VALUES,
   formatCustomRankingSummary,
   getPreferredColorScheme,
   loadSettings,
@@ -86,8 +87,6 @@ import { clearUgoiraCache, ugoiraCacheUsageBytes } from "../ugoira/ugoira"
 import { useTimedFlag } from "./Hooks"
 
 declare const Dialog: any
-
-const CACHE_LIMIT_OPTIONS = [300, 500, 1000, 2000] as const
 
 interface SectionExpandedState {
   content: boolean
@@ -179,7 +178,6 @@ export function SettingsView() {
       cache: true,
       debug: true,
     })
-    refreshCacheSize()
   }
 
   function collapseAll() {
@@ -210,9 +208,10 @@ export function SettingsView() {
 
   useEffect(() => {
     refreshHistoryTotal()
+    // 缓存占用进页算一次（含动图目录递归扫描），修改额度与清空缓存时再刷新。
+    refreshCacheSize()
     const unsubscribeSettings = onSettingsChanged(() => {
       setSettings(loadSettings())
-      // 缓存占用只在展开「缓存管理」、修改额度和清空时计算；进页不扫目录
     })
     const unsubscribeBlocklist = onBlocklistChanged(() => {
       setBlocklist(loadBlocklist())
@@ -1927,8 +1926,6 @@ export function SettingsView() {
           isExpanded={expanded.cache}
           onChanged={(v) => {
             setExpandedKey("cache", v)
-            // 首次展开才做全量统计（含动图目录递归扫描），避开进页同步 IO
-            if (v) refreshCacheSize()
           }}
           label={
             <HStack spacing={10} alignment="center">
@@ -1937,7 +1934,7 @@ export function SettingsView() {
               <Spacer />
               {!expanded.cache ? (
                 <Text font="footnote" foregroundStyle="tertiaryLabel">
-                  {cacheSize == null ? "展开后计算" : formatSize(cacheSize)}
+                  {cacheSize == null ? "计算中…" : formatSize(cacheSize)}
                 </Text>
               ) : null}
             </HStack>
@@ -1949,7 +1946,7 @@ export function SettingsView() {
             // 修剪已改为分片异步执行，收敛后再统计；立即统计会读到清理前的旧值。
             enforceCacheLimit(() => refreshCacheSize())
           }}>
-            {CACHE_LIMIT_OPTIONS.map((limit) => <Text key={limit} tag={String(limit)}>{limit}M</Text>)}
+            {CACHE_LIMIT_VALUES.map((limit) => <Text key={limit} tag={String(limit)}>{limit}M</Text>)}
             <Text tag="unlimited">无限</Text>
           </Picker>
           <HStack spacing={8}>

@@ -80,7 +80,9 @@ function joinPath(...parts: string[]): string {
 }
 
 function ensureCacheDir(): string {
-  const dir = cacheDir ?? pixivDataPath(CACHE_DIR_NAME)
+  // 已确认过的目录直接复用：修剪时每条候选都会走这里，能省掉成百次 existsSync。
+  if (cacheDir) return cacheDir
+  const dir = pixivDataPath(CACHE_DIR_NAME)
   if (!FileManager.existsSync(dir)) {
     FileManager.createDirectorySync(dir, true)
   }
@@ -118,9 +120,9 @@ function saveMeta(meta: CacheMeta): void {
   }
   cachedMeta = meta
   try {
-    // 缓存元数据可随时重建，跳过「写后读回 + 全量 JSON.parse」校验：
-    // 该步对可重建数据没有保护价值，却会在滑停瞬间叠加成可见停顿。
-    writeTextSafely(metaPath(), JSON.stringify(meta), undefined, true)
+    // 缓存元数据可随时重建，跳过「写后读回 + 全量 JSON.parse」校验与旧文件备份：
+    // 两者对可重建数据没有保护价值，却会在滑停瞬间叠加成可见停顿。
+    writeTextSafely(metaPath(), JSON.stringify(meta), undefined, true, true)
   } catch {
     // 图片缓存可重建；元数据提交失败不影响本次图片显示。
   }
@@ -703,7 +705,8 @@ function requestImage(
         if (!data || generation !== cacheGeneration) return null
         const path = cacheFilePath(url)
         try {
-          writeDataSafely(path, data)
+          // 图片缓存可重建，且旧图不等于新图：免备份直接提交，每张图少一次备份交换。
+          writeDataSafely(path, data, undefined, true)
         } catch (err: any) {
           console.log("cache write error:", err?.message)
           return null

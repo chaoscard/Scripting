@@ -422,7 +422,7 @@ const GEMINI_MOTION_SPEED_VALUES: readonly GeminiMotionSpeed[] = [
   "official",
   "calm",
 ]
-const CACHE_LIMIT_VALUES = [300, 500, 1000, 2000] as const
+export const CACHE_LIMIT_VALUES = [300, 500, 1000, 2000] as const
 const IMAGE_SOURCE_MODE_VALUES: readonly ImageSourceMode[] = [
   "official",
   "pixiv_re",

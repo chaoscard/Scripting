@@ -67,11 +67,25 @@ function commitPreparedFile(tempPath: string, targetPath: string): void {
   }
 }
 
+// 可重建数据免备份提交：renameSync 不支持覆盖已有目标，仍需先移除旧目标；
+// 同时清掉历史遗留的 .bak，避免目标缺失时被旧数据回滚覆盖。
+function commitWithoutBackup(tempPath: string, targetPath: string): void {
+  const backup = backupPathFor(targetPath)
+  if (FileManager.existsSync(backup)) {
+    try { FileManager.removeSync(backup) } catch {}
+  }
+  if (FileManager.existsSync(targetPath)) {
+    FileManager.removeSync(targetPath)
+  }
+  FileManager.renameSync(tempPath, targetPath)
+}
+
 export function writeTextSafely(
   targetPath: string,
   contents: string,
   validate?: (contents: string) => void,
-  skipReadBack?: boolean
+  skipReadBack?: boolean,
+  skipBackup?: boolean
 ): void {
   ensureParentDirectory(targetPath)
   const tempPath = tempPathFor(targetPath)
@@ -82,7 +96,12 @@ export function writeTextSafely(
       const prepared = FileManager.readAsStringSync(tempPath, "utf-8")
       validate?.(prepared)
     }
-    commitPreparedFile(tempPath, targetPath)
+    if (skipBackup) {
+      // 可重建数据不需要旧文件备份：去掉备份链，一次提交只剩几次桥接。
+      commitWithoutBackup(tempPath, targetPath)
+    } else {
+      commitPreparedFile(tempPath, targetPath)
+    }
   } finally {
     if (FileManager.existsSync(tempPath)) {
       try {
@@ -97,7 +116,8 @@ export function writeTextSafely(
 export function writeDataSafely(
   targetPath: string,
   data: Data,
-  validate?: (tempPath: string) => void
+  validate?: (tempPath: string) => void,
+  skipBackup?: boolean
 ): void {
   ensureParentDirectory(targetPath)
   const tempPath = tempPathFor(targetPath)
@@ -110,7 +130,12 @@ export function writeDataSafely(
       throw new Error("临时文件写入不完整")
     }
     validate?.(tempPath)
-    commitPreparedFile(tempPath, targetPath)
+    // 图片缓存这类可重建数据免备份：旧图不等于新图，回滚旧值反而给出错图。
+    if (skipBackup) {
+      commitWithoutBackup(tempPath, targetPath)
+    } else {
+      commitPreparedFile(tempPath, targetPath)
+    }
   } finally {
     if (FileManager.existsSync(tempPath)) {
       try {

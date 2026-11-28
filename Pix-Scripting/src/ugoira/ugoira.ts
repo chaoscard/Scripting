@@ -48,7 +48,7 @@ let baseDir: string | null = null
 let cacheGeneration = 0
 let taskSequence = 0
 let ugoiraMetaSaveTimer: number | null = null
-const UGOIRA_RECONCILE_MS = 60_000
+const UGOIRA_RECONCILE_MS = 300_000
 let lastReconcileTime: number | null = null
 let lastLimitMB: number | null | undefined
 let sizeMaintenancePending = false
@@ -125,10 +125,6 @@ function tryCalculateDirSize(dir: string): number | null {
   }
 }
 
-function calculateDirSize(dir: string): number {
-  return tryCalculateDirSize(dir) ?? 0
-}
-
 const pendingTouches = new Map<string, { lastAccess: number; size?: number }>()
 
 function flushPendingTouches(): boolean {
@@ -168,7 +164,7 @@ function touchUgoira(id: string, workDir?: string): void {
       if (dirSize == null) lastReconcileTime = null
     } catch {}
   }
-  if (dirSize != null) sizeMaintenancePending = true
+  // 刚计量完的尺寸由 pendingTouches 直接落账，不需要再触发一次全量目录核账。
   const previous = pendingTouches.get(id)
   pendingTouches.set(id, {
     lastAccess: Date.now(),
@@ -334,7 +330,7 @@ async function performPrepare(
       size: dirSize,
     }
     saveMeta(meta)
-    sizeMaintenancePending = true
+    // 这里刚算过 dirSize，无需标记待核账；淘汰由 enforceUgoiraCacheLimit 用账本尺寸完成。
     enforceUgoiraCacheLimit(false)
 
     const result: UgoiraFramesResult = {
@@ -497,13 +493,15 @@ export function enforceUgoiraCacheLimit(forceReconcile = true): void {
   }
   const now = Date.now()
   const limitChanged = lastLimitMB !== settings.cacheLimitMB
-  const reconcile = forceReconcile || limitChanged || lastReconcileTime == null ||
-    now < lastReconcileTime || now - lastReconcileTime >= UGOIRA_RECONCILE_MS
-  // 静态图片每三秒的维护不再连带读元数据、递归统计全部动图帧。
-  if (!reconcile && !sizeMaintenancePending) return
+  // 核账（递归扫帧目录）与淘汰解耦：淘汰只需账本里的 size，每次维护都能跑；
+  // 核账才做目录遍历，降到 5 分钟一次或确有待重算时。
+  const reconcile = forceReconcile || limitChanged || sizeMaintenancePending ||
+    lastReconcileTime == null || now < lastReconcileTime ||
+    now - lastReconcileTime >= UGOIRA_RECONCILE_MS
   if (!flushPendingTouches()) return
   const limitBytes = Math.round(settings.cacheLimitMB * 1024 * 1024 * 0.15)
-  const meta = loadMeta(true)
+  // 非核账轮用宽松读取：账本损坏不该让准备流程抛错，下一次核账会重建。
+  const meta = loadMeta(reconcile)
   let changed = false
 
   let reconcileFailed = false
@@ -526,6 +524,11 @@ export function enforceUgoiraCacheLimit(forceReconcile = true): void {
       if (v.lastAccess == null) { v.lastAccess = now; changed = true }
     }
     lastReconcileTime = reconcileFailed ? null : now
+  } else {
+    // 非核账轮：只补缺失的 LRU 时间戳，不做任何目录遍历。
+    for (const v of Object.values(meta)) {
+      if (v.lastAccess == null) { v.lastAccess = now; changed = true }
+    }
   }
   lastLimitMB = settings.cacheLimitMB
   sizeMaintenancePending = reconcileFailed
@@ -560,10 +563,20 @@ export function enforceUgoiraCacheLimit(forceReconcile = true): void {
 
 /**
  * 动图缓存占用（字节）
+ * 直接汇总账本里登记的目录尺寸：一张动图就有几十上百个帧文件，
+ * 递归扫描会退化成数百次同步 stat，进设置页时足以造成肉眼可见卡顿。
+ * 尺寸由 prepareUgoira 完成时与 reconcile 维护，缺失时不回退扫描。
  */
 export function ugoiraCacheUsageBytes(): number {
-  const dir = ensureBaseDir()
-  return calculateDirSize(dir)
+  const meta = loadMeta()
+  let total = 0
+  for (const entry of Object.values(meta)) {
+    const size = entry.size
+    if (typeof size === "number" && Number.isFinite(size) && size >= 0) {
+      total += size
+    }
+  }
+  return total
 }
 
 /**
