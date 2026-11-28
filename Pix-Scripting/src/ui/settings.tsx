@@ -66,6 +66,7 @@ import {
 import { loadBlocklist, onBlocklistChanged } from "../store/blocklist"
 import {
   DockActionBar,
+  SETTINGS_DOCK_ITEMS,
   useRegisterBottomAccessory,
   type DockActionItem,
 } from "./bottomAccessory"
@@ -135,8 +136,8 @@ const HIGH_RES_OPTIONS = [
 ]
 
 export function SettingsView() {
-  const [settings, setSettings] = useState(loadSettings())
-  const [blocklist, setBlocklist] = useState(loadBlocklist())
+  const [settings, setSettings] = useState(() => loadSettings())
+  const [blocklist, setBlocklist] = useState(() => loadBlocklist())
   const [aiProfile, setAiProfile] = useState<CustomAIProfile>(() => loadCustomAIProfile())
   const [settingsReset, setSettingsReset] = useTimedFlag()
   const [activeSheet, setActiveSheet] = useState<"none" | "highlights" | "splitView">("none")
@@ -178,6 +179,7 @@ export function SettingsView() {
       cache: true,
       debug: true,
     })
+    refreshCacheSize()
   }
 
   function collapseAll() {
@@ -207,11 +209,10 @@ export function SettingsView() {
   }
 
   useEffect(() => {
-    refreshCacheSize()
     refreshHistoryTotal()
     const unsubscribeSettings = onSettingsChanged(() => {
       setSettings(loadSettings())
-      // 占用在进入设置、修改额度和清空时刷新；外观等无关变更不递归扫描动图。
+      // 缓存占用只在展开「缓存管理」、修改额度和清空时计算；进页不扫目录
     })
     const unsubscribeBlocklist = onBlocklistChanged(() => {
       setBlocklist(loadBlocklist())
@@ -301,31 +302,10 @@ export function SettingsView() {
   const isAppleMusic = settings.pageLayout === "appleMusic"
 
   const settingsDockAccessory = useMemo(() => {
-    const items: DockActionItem[] = [
-      {
-        key: "title",
-        label: "应用设置",
-        icon: "gearshape.fill",
-        color: "systemPink",
-        action: () => {
-          try {
-            triggerHaptic("selection")
-          } catch {}
-        },
-      },
-      {
-        key: "reset",
-        label: "重置设置",
-        icon: "arrow.counterclockwise",
-        color: "systemBlue",
-        action: () => {
-          try {
-            triggerHaptic("selection")
-          } catch {}
-        },
-        contextMenu: resetContextMenu,
-      },
-    ]
+    // 条目与宿主兜底件同源（SETTINGS_DOCK_ITEMS），这里只补长按重置菜单
+    const items: DockActionItem[] = SETTINGS_DOCK_ITEMS.map((item) =>
+      item.key === "reset" ? { ...item, contextMenu: resetContextMenu } : item
+    )
     return <DockActionBar items={items} />
   }, [resetContextMenu])
 
@@ -1945,7 +1925,11 @@ export function SettingsView() {
       <Section>
         <DisclosureGroup
           isExpanded={expanded.cache}
-          onChanged={(v) => setExpandedKey("cache", v)}
+          onChanged={(v) => {
+            setExpandedKey("cache", v)
+            // 首次展开才做全量统计（含动图目录递归扫描），避开进页同步 IO
+            if (v) refreshCacheSize()
+          }}
           label={
             <HStack spacing={10} alignment="center">
               <Image systemName="internaldrive.fill" font="body" foregroundStyle="systemGray" frame={{ width: 24, alignment: "center" }} />
@@ -1953,7 +1937,7 @@ export function SettingsView() {
               <Spacer />
               {!expanded.cache ? (
                 <Text font="footnote" foregroundStyle="tertiaryLabel">
-                  {cacheSize == null ? "计算中…" : formatSize(cacheSize)}
+                  {cacheSize == null ? "展开后计算" : formatSize(cacheSize)}
                 </Text>
               ) : null}
             </HStack>
@@ -1962,8 +1946,8 @@ export function SettingsView() {
           <Picker title="图片缓存上限" value={settings.cacheLimitMB == null ? "unlimited" : String(settings.cacheLimitMB)} onChanged={(value: string) => {
             const cacheLimitMB = value === "unlimited" ? null : Number(value)
             update({ cacheLimitMB })
-            enforceCacheLimit()
-            refreshCacheSize()
+            // 修剪已改为分片异步执行，收敛后再统计；立即统计会读到清理前的旧值。
+            enforceCacheLimit(() => refreshCacheSize())
           }}>
             {CACHE_LIMIT_OPTIONS.map((limit) => <Text key={limit} tag={String(limit)}>{limit}M</Text>)}
             <Text tag="unlimited">无限</Text>

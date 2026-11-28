@@ -70,14 +70,18 @@ function commitPreparedFile(tempPath: string, targetPath: string): void {
 export function writeTextSafely(
   targetPath: string,
   contents: string,
-  validate?: (contents: string) => void
+  validate?: (contents: string) => void,
+  skipReadBack?: boolean
 ): void {
   ensureParentDirectory(targetPath)
   const tempPath = tempPathFor(targetPath)
   try {
     FileManager.writeAsStringSync(tempPath, contents)
-    const prepared = FileManager.readAsStringSync(tempPath, "utf-8")
-    validate?.(prepared)
+    // 纯可重建数据的元数据可跳过「写后读回 + 校验」：这一步在滑停瞬间会叠加成可见停顿。
+    if (!skipReadBack) {
+      const prepared = FileManager.readAsStringSync(tempPath, "utf-8")
+      validate?.(prepared)
+    }
     commitPreparedFile(tempPath, targetPath)
   } finally {
     if (FileManager.existsSync(tempPath)) {

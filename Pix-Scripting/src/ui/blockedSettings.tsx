@@ -36,7 +36,11 @@ import {
   PAGE_TOOLBAR_BACKGROUND,
   PAGE_TOOLBAR_BACKGROUND_VISIBILITY,
 } from "./components/pageChrome"
-import { DockSegmentedBar, useRegisterBottomAccessory } from "./bottomAccessory"
+import {
+  DockSegmentedBar,
+  blockedSettingsSegmentedItems,
+  useRegisterBottomAccessory,
+} from "./bottomAccessory"
 import { triggerHaptic } from "../platform/haptics"
 import { session } from "../api/session"
 import { useExperimentalAmbientPalette } from "./ambient"
@@ -62,10 +66,7 @@ export function BlockedSettingsView() {
     })
   }, [])
 
-  const segmentedItems = [
-    { tag: "tag" as const, label: "屏蔽标签" },
-    { tag: "user" as const, label: "屏蔽用户" },
-  ]
+  const segmentedItems = blockedSettingsSegmentedItems<BlockedScope>()
 
   useRegisterBottomAccessory(
     "blockedSettings",

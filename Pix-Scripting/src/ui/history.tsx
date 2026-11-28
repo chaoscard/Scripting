@@ -39,7 +39,7 @@ import {
   NovelCard,
   RefreshableScrollView,
 } from "./components"
-import { DockSegmentedBar, useRegisterBottomAccessory } from "./bottomAccessory"
+import { DockSegmentedBar, historySegmentedItems, useRegisterBottomAccessory } from "./bottomAccessory"
 import {
   checkAndConsumeViewingHistoryDetail,
   checkAndResetHistoryDirty,
@@ -360,16 +360,10 @@ export function HistoryView() {
     })
   }, [kind])
 
-  const historyItems = useMemo<Array<{ tag: HistoryKind; label: string }>>(() => {
-    const items: Array<{ tag: HistoryKind; label: string }> = [
-      { tag: "illustration", label: "插画" },
-      { tag: "manga", label: "漫画" },
-    ]
-    if (!hideNovels) {
-      items.push({ tag: "novel", label: "小说" })
-    }
-    return items
-  }, [hideNovels])
+  const historyItems = useMemo<Array<{ tag: HistoryKind; label: string }>>(
+    () => historySegmentedItems<HistoryKind>(hideNovels),
+    [hideNovels]
+  )
 
   const historyBottomAccessory = useMemo(() => historyItems.length <= 1 ? null : (
     <DockSegmentedBar

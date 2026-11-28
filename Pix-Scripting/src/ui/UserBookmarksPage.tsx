@@ -52,7 +52,7 @@ import {
   RefreshableScrollView,
 } from "./components"
 import { TagFilterBar } from "./TagFilterBar"
-import { DockSegmentedBar, useRegisterBottomAccessory } from "./bottomAccessory"
+import { DockSegmentedBar, userBookmarksSegmentedItems, useRegisterBottomAccessory } from "./bottomAccessory"
 
 type BookmarkKind = "illustration" | "novel"
 
@@ -92,15 +92,10 @@ export function UserBookmarksView(props: { userID: number }) {
     })
   }, [kind])
 
-  const userBookmarkItems = useMemo<Array<{ tag: BookmarkKind; label: string }>>(() => {
-    const items: Array<{ tag: BookmarkKind; label: string }> = [
-      { tag: "illustration", label: "插画·漫画" },
-    ]
-    if (!hideNovels) {
-      items.push({ tag: "novel", label: "小说" })
-    }
-    return items
-  }, [hideNovels])
+  const userBookmarkItems = useMemo<Array<{ tag: BookmarkKind; label: string }>>(
+    () => userBookmarksSegmentedItems<BookmarkKind>(hideNovels),
+    [hideNovels]
+  )
 
   useRegisterBottomAccessory(
     "userBookmarks",

@@ -60,7 +60,7 @@ import {
 
 import { TagFilterBar } from "./TagFilterBar"
 import { requestPixivRoute } from "../store/routeNavigation"
-import { DockSegmentedBar, useRegisterBottomAccessory } from "./bottomAccessory"
+import { DockSegmentedBar, librarySegmentedItems, useRegisterBottomAccessory } from "./bottomAccessory"
 import { PixivisionBookmarksContent } from "./PixivisionBookmarks"
 
 type Visibility = "public" | "private"
@@ -108,16 +108,10 @@ export function LibraryView(props?: { initialKind?: LibraryKind }) {
     })
   }, [kind])
 
-  const libraryItems = useMemo<Array<{ tag: LibraryKind; label: string }>>(() => {
-    const items: Array<{ tag: LibraryKind; label: string }> = [
-      { tag: "illustration", label: "插画·漫画" },
-    ]
-    if (!hideNovels) {
-      items.push({ tag: "novel", label: "小说" })
-    }
-    items.push({ tag: "pixivision", label: "特辑" })
-    return items
-  }, [hideNovels])
+  const libraryItems = useMemo<Array<{ tag: LibraryKind; label: string }>>(
+    () => librarySegmentedItems<LibraryKind>(hideNovels),
+    [hideNovels]
+  )
 
   const layoutMetrics = useLayoutMetrics()
   const { isSplitViewActive } = useDualRoute()

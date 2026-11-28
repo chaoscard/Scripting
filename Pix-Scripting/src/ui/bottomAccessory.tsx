@@ -14,6 +14,10 @@ import {
   useState,
 } from "scripting"
 import { session } from "../api/session"
+import {
+  getCustomAIProviderName,
+  loadCustomAIProfile,
+} from "../store/customAI"
 import { appGlassNoTint } from "./components/glass"
 import { shadowFloat } from "./components/shadow"
 import {
@@ -1365,6 +1369,142 @@ const S_BTN = (k: string, l: string, i: string, c = "systemBlue", a?: () => void
   key: k, label: l, icon: i, color: c as any, action: a ?? (() => {})
 })
 
+/* ============================================================================
+ * 路由底栏「静态可视描述」唯一真源
+ *
+ * 同一块底栏有两个消费方：
+ *   1. 页面注册的真件（useRegisterBottomAccessory，带选中态与交互）；
+ *   2. 宿主在页面尚未注册时的兜底件（renderRouteInfoBar）。
+ * 两边必须长得一模一样，否则首次进入会先看到兜底件、再换成真件（闪一次）。
+ * 因此把「条目/文案/图标/颜色」收在这里，页面只补自己的动态部分。
+ * ==========================================================================*/
+
+const dockHaptic = () => {
+  try {
+    triggerHaptic("selection")
+  } catch {}
+}
+
+/** 设置页装饰条：与 settings.tsx 注册件同源 */
+export const SETTINGS_DOCK_ITEMS: DockActionItem[] = [
+  {
+    key: "title",
+    label: "应用设置",
+    icon: "gearshape.fill",
+    color: "systemPink",
+    action: dockHaptic,
+  },
+  {
+    key: "reset",
+    label: "重置设置",
+    icon: "arrow.counterclockwise",
+    color: "systemBlue",
+    action: dockHaptic,
+  },
+]
+
+/** 自定义 AI 页装饰条：provider 名沿用页面侧同一套缩写 */
+export function shortenAIProviderName(raw: string): string {
+  if (raw === "OpenCode Zen") return "OC Zen"
+  if (raw === "OpenCode Go") return "OC Go"
+  if (raw === "Google Gemini") return "Gemini"
+  if (raw === "Anthropic Claude" || raw === "Anthropic") return "Claude"
+  return raw
+}
+
+export function customAIDockItems(providerName: string): DockActionItem[] {
+  return [
+    {
+      key: "provider",
+      label: providerName,
+      icon: "sparkles",
+      color: "systemPink",
+      action: dockHaptic,
+    },
+  ]
+}
+
+/** 小说书签装饰条：排序项由页面提供回调，兜底件只负责长得一样 */
+export function novelBookmarksDockItems(
+  isAscending: boolean,
+  onToggleSort?: () => void
+): DockActionItem[] {
+  return [
+    {
+      key: "title",
+      label: "小说书签",
+      icon: "book.pages.fill",
+      color: "systemPink",
+      action: dockHaptic,
+    },
+    {
+      key: "sort",
+      label: isAscending ? "正序" : "倒序",
+      icon: isAscending ? "arrow.up" : "arrow.down",
+      color: "systemBlue",
+      action: () => {
+        dockHaptic()
+        if (onToggleSort) onToggleSort()
+      },
+    },
+  ]
+}
+
+/** 收藏库分段条：插画·漫画 / 小说 / 特辑 */
+export function librarySegmentedItems<T extends string = string>(
+  hideNovels: boolean
+): DockSegmentedItem<T>[] {
+  const items: DockSegmentedItem<T>[] = [
+    { tag: "illustration" as T, label: "插画·漫画" },
+  ]
+  if (!hideNovels) items.push({ tag: "novel" as T, label: "小说" })
+  items.push({ tag: "pixivision" as T, label: "特辑" })
+  return items
+}
+
+/** 浏览记录分段条：插画 / 漫画 / 小说 */
+export function historySegmentedItems<T extends string = string>(
+  hideNovels: boolean
+): DockSegmentedItem<T>[] {
+  const items: DockSegmentedItem<T>[] = [
+    { tag: "illustration" as T, label: "插画" },
+    { tag: "manga" as T, label: "漫画" },
+  ]
+  if (!hideNovels) items.push({ tag: "novel" as T, label: "小说" })
+  return items
+}
+
+/** 用户收藏分段条：插画·漫画 / 小说 */
+export function userBookmarksSegmentedItems<T extends string = string>(
+  hideNovels: boolean
+): DockSegmentedItem<T>[] {
+  const items: DockSegmentedItem<T>[] = [
+    { tag: "illustration" as T, label: "插画·漫画" },
+  ]
+  if (!hideNovels) items.push({ tag: "novel" as T, label: "小说" })
+  return items
+}
+
+/** 作品列表分段条：插画 / 漫画 / 小说 */
+export function userWorksSegmentedItems<T extends string = string>(
+  hideNovels: boolean
+): DockSegmentedItem<T>[] {
+  const items: DockSegmentedItem<T>[] = [
+    { tag: "illust" as T, label: "插画" },
+    { tag: "manga" as T, label: "漫画" },
+  ]
+  if (!hideNovels) items.push({ tag: "novel" as T, label: "小说" })
+  return items
+}
+
+/** 屏蔽设置分段条：屏蔽标签 / 屏蔽用户 */
+export function blockedSettingsSegmentedItems<T extends string = string>(): DockSegmentedItem<T>[] {
+  return [
+    { tag: "tag" as T, label: "屏蔽标签" },
+    { tag: "user" as T, label: "屏蔽用户" },
+  ]
+}
+
 export function renderRouteInfoBar(top: string) {
   if (!top) return null
 
@@ -1431,10 +1571,15 @@ export function renderRouteInfoBar(top: string) {
     return <DockInfoBar icon="person.2.badge.gearshape" title="我的好友" />
 
   // 4. 作品与用户主页
-  if (top === "myWorks")
-    return <DockInfoBar icon="photo.stack.fill" title="我的作品" />
-  if (top.startsWith("userWorks:"))
-    return <DockInfoBar icon="photo.stack" title="作品列表" />
+  // 作品列表与 UserWorksPage 注册件同源（插画 / 漫画 / 小说，随「不看小说」变化）
+  if (top === "myWorks" || top.startsWith("userWorks:"))
+    return (
+      <DockSegmentedBar
+        items={userWorksSegmentedItems(loadSettings().hideNovels)}
+        value="illust"
+        onChanged={() => {}}
+      />
+    )
   if (top.startsWith("user:"))
     return <DockInfoBar icon="person.crop.circle" title="用户主页" />
 
@@ -1486,26 +1631,26 @@ export function renderRouteInfoBar(top: string) {
 
   // 7. 设置与关于
   if (top === "settings") {
-    return (
-      <DockActionBar
-        items={[
-          S_BTN("reset", "重置设置", "arrow.counterclockwise", "systemOrange"),
-          S_BTN("clear", "清理数据", "trash", "systemRed"),
-        ]}
-      />
-    )
+    // 与 settings.tsx 的注册件同源，避免首次进入先显示另一套文案、再跳变
+    return <DockActionBar items={SETTINGS_DOCK_ITEMS} />
   }
   if (top === "blockedSettings") {
     return (
       <DockSegmentedBar
-        items={[{ tag: "tag", label: "屏蔽标签" }, { tag: "user", label: "屏蔽用户" }]}
+        items={blockedSettingsSegmentedItems()}
         value="tag"
         onChanged={() => {}}
       />
     )
   }
   if (top === "customAISettings")
-    return <DockInfoBar icon="sparkles" title="自定义AI模型" />
+    return (
+      <DockActionBar
+        items={customAIDockItems(
+          shortenAIProviderName(getCustomAIProviderName(loadCustomAIProfile()))
+        )}
+      />
+    )
   if (top.startsWith("rankingCustomPicker:")) {
     const kind = top.slice("rankingCustomPicker:".length)
     const title =
@@ -1518,29 +1663,46 @@ export function renderRouteInfoBar(top: string) {
   if (top === "about")
     return <DockInfoBar icon="info.circle.fill" title="关于 Pix-Scripting" />
 
-  // 8. 收藏与历史
+  // 8. 收藏与历史（均与页面注册件同源）
   if (top === "library" || top.startsWith("library:") || top === "pixivisionBookmarks") {
-    const hide = loadSettings().hideNovels
-    const items = [
-      { tag: "illustration", label: "插画·漫画" },
-      ...(hide ? [] : [{ tag: "novel", label: "小说" }]),
-      { tag: "pixivision", label: "特辑" },
-    ]
-    return <DockSegmentedBar items={items} value="illustration" onChanged={() => {}} />
+    // 初始分类跟随路由，与 LibraryView 的 initialKind 保持一致
+    const initialKind =
+      top === "pixivisionBookmarks" || top === "library:pixivision"
+        ? "pixivision"
+        : top === "library:novel"
+          ? "novel"
+          : "illustration"
+    return (
+      <DockSegmentedBar
+        items={librarySegmentedItems(loadSettings().hideNovels)}
+        value={initialKind}
+        onChanged={() => {}}
+      />
+    )
   }
   if (top === "novelBookmarks")
-    return <DockInfoBar icon="book.pages.fill" title="小说书签" />
-  if (top.startsWith("userBookmarks:"))
-    return <DockInfoBar icon="heart" title="收藏作品" />
+    return <DockActionBar items={novelBookmarksDockItems(false)} />
+  if (top.startsWith("userBookmarks:")) {
+    // 「不看小说」时页面侧不注册配件，保持原信息胶囊，避免只剩一个分段的空条
+    if (loadSettings().hideNovels)
+      return <DockInfoBar icon="heart" title="收藏作品" />
+    return (
+      <DockSegmentedBar
+        items={userBookmarksSegmentedItems(false)}
+        value="illustration"
+        onChanged={() => {}}
+      />
+    )
+  }
 
   if (top === "history") {
-    const hide = loadSettings().hideNovels
-    const items = [
-      { tag: "illustration", label: "插画" },
-      { tag: "manga", label: "漫画" },
-      ...(hide ? [] : [{ tag: "novel", label: "小说" }]),
-    ]
-    return <DockSegmentedBar items={items} value="illustration" onChanged={() => {}} />
+    return (
+      <DockSegmentedBar
+        items={historySegmentedItems(loadSettings().hideNovels)}
+        value="illustration"
+        onChanged={() => {}}
+      />
+    )
   }
 
   if (top.startsWith("searchResults:")) {

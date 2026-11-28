@@ -57,6 +57,7 @@ import {
 } from "./components"
 import {
   DockSegmentedBar,
+  userWorksSegmentedItems,
   useRegisterBottomAccessory,
 } from "./bottomAccessory"
 
@@ -111,16 +112,10 @@ export function UserWorksView(props: { userID?: number; title?: string }) {
     })
   }, [tab])
 
-  const userWorkItems = useMemo<Array<{ tag: WorkTab; label: string }>>(() => {
-    const items: Array<{ tag: WorkTab; label: string }> = [
-      { tag: "illust", label: "插画" },
-      { tag: "manga", label: "漫画" },
-    ]
-    if (!hideNovels) {
-      items.push({ tag: "novel", label: "小说" })
-    }
-    return items
-  }, [hideNovels])
+  const userWorkItems = useMemo<Array<{ tag: WorkTab; label: string }>>(
+    () => userWorksSegmentedItems<WorkTab>(hideNovels),
+    [hideNovels]
+  )
 
   useRegisterBottomAccessory(
     "userWorks",
