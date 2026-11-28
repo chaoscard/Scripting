@@ -1,10 +1,10 @@
 {
   "contributors": [],
-  "version": "1.8.15",
+  "version": "1.8.16",
   "remoteResource": {
     "autoUpdateInterval": null,
     "url": "https://raw.githubusercontent.com/chaoscard/Scripting/main/Release/Pix-Scripting.scripting",
-    "hash": "745fe4056a110ca0cb4635d53b0fc690"
+    "hash": "3c47c471d94b3d8fbc05d84ec8d35b74"
   },
   "name": "Pix-Scripting",
   "author": {

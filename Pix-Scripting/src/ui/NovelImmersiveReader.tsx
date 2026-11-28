@@ -658,15 +658,15 @@ ${THEME_CSS_VARS}
     height: 44px;
     border-radius: 22px;
     background: var(--card-bg);
-    border: 1px solid var(--card-border);
+    border: 0.5px solid var(--card-border);
     display: flex;
     align-items: center;
     justify-content: center;
     color: var(--accent-color);
     cursor: pointer;
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    -webkit-backdrop-filter: blur(25px) saturate(190%);
+    backdrop-filter: blur(25px) saturate(190%);
+    box-shadow: var(--glass-shadow);
     flex-shrink: 0;
     transition: opacity 0.15s ease;
   }
@@ -686,15 +686,15 @@ ${THEME_CSS_VARS}
     padding: 0 16px;
     border-radius: 22px;
     background: var(--card-bg);
-    border: 1px solid var(--card-border);
+    border: 0.5px solid var(--card-border);
     color: var(--accent-color);
     font-size: 0.9em;
     font-weight: 600;
     cursor: pointer;
     overflow: hidden;
-    backdrop-filter: blur(12px);
-    -webkit-backdrop-filter: blur(12px);
-    box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+    -webkit-backdrop-filter: blur(25px) saturate(190%);
+    backdrop-filter: blur(25px) saturate(190%);
+    box-shadow: var(--glass-shadow);
   }
   .nav-series-symbol {
     width: 17px;
@@ -2340,7 +2340,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
               frame={{ width: 44, height: 44 }}
               glassEffect={appInteractiveGlass("circle")}
               contentShape="circle"
-              shadow={{ color: "#0000001F", radius: 8, y: 2 }}
+              shadow={{ color: "#0000002E", radius: 8, y: 2 }}
             >
               <Image
                 systemName="xmark"
@@ -2366,7 +2366,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
               frame={{ width: 44, height: 44 }}
               glassEffect={appInteractiveGlass("circle")}
               contentShape="circle"
-              shadow={{ color: "#0000001F", radius: 8, y: 2 }}
+              shadow={{ color: "#0000002E", radius: 8, y: 2 }}
             >
               <Image
                 systemName="a.square"
@@ -2393,21 +2393,25 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
               {/* 左侧：上一页 */}
               <HStack alignment="center" frame={{ width: 80, alignment: "leading" }}>
                 {currentPage > 1 ? (
-                  <ZStack
-                    alignment="center"
-                    frame={{ width: 38, height: 38 }}
-                    glassEffect={appInteractiveGlass("circle")}
-                    contentShape="circle"
-                    shadow={{ color: "#0000001F", radius: 8, y: 2 }}
-                    onTapGesture={() => handlePageChange(currentPage - 1)}
+                  <Button
+                    buttonStyle="plain"
+                    action={() => handlePageChange(currentPage - 1)}
                   >
-                    <Image
-                      systemName="chevron.left"
-                      font="subheadline"
-                      fontWeight="semibold"
-                      foregroundStyle="systemBlue"
-                    />
-                  </ZStack>
+                    <ZStack
+                      alignment="center"
+                      frame={{ width: 38, height: 38 }}
+                      glassEffect={appInteractiveGlass("circle")}
+                      contentShape="circle"
+                      shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+                    >
+                      <Image
+                        systemName="chevron.left"
+                        font="subheadline"
+                        fontWeight="semibold"
+                        foregroundStyle="systemBlue"
+                      />
+                    </ZStack>
+                  </Button>
                 ) : null}
               </HStack>
 
@@ -2423,7 +2427,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
                     padding={{ horizontal: 16, vertical: 8 }}
                     glassEffect={appInteractiveGlass("capsule")}
                     contentShape="capsule"
-                    shadow={{ color: "#0000001F", radius: 8, y: 2 }}
+                    shadow={{ color: "#0000002E", radius: 8, y: 2 }}
                   >
                     <Text font="body" foregroundStyle="label">
                       {currentPage} / {totalPages}
@@ -2454,39 +2458,47 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
               {/* 右侧：书签打标与下一页 */}
               <HStack spacing={8} alignment="center" frame={{ width: 80, alignment: "trailing" }}>
                 {onToggleMarker ? (
-                  <ZStack
-                    alignment="center"
-                    frame={{ width: 38, height: 38 }}
-                    glassEffect={appInteractiveGlass("circle")}
-                    contentShape="circle"
-                    shadow={{ color: "#0000001F", radius: 8, y: 2 }}
-                    onTapGesture={handleToggleMarker}
+                  <Button
+                    buttonStyle="plain"
+                    action={() => void handleToggleMarker()}
                   >
-                    <Image
-                      systemName={markerPage === currentPage ? "book.pages.fill" : "book.pages"}
-                      font="subheadline"
-                      fontWeight="semibold"
-                      foregroundStyle={markerPage === currentPage ? "systemBlue" : "secondaryLabel"}
-                    />
-                  </ZStack>
+                    <ZStack
+                      alignment="center"
+                      frame={{ width: 38, height: 38 }}
+                      glassEffect={appInteractiveGlass("circle")}
+                      contentShape="circle"
+                      shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+                    >
+                      <Image
+                        systemName={markerPage === currentPage ? "book.pages.fill" : "book.pages"}
+                        font="subheadline"
+                        fontWeight="semibold"
+                        foregroundStyle={markerPage === currentPage ? "systemBlue" : "secondaryLabel"}
+                      />
+                    </ZStack>
+                  </Button>
                 ) : null}
 
                 {currentPage < totalPages ? (
-                  <ZStack
-                    alignment="center"
-                    frame={{ width: 38, height: 38 }}
-                    glassEffect={appInteractiveGlass("circle")}
-                    contentShape="circle"
-                    shadow={{ color: "#0000001F", radius: 8, y: 2 }}
-                    onTapGesture={() => handlePageChange(currentPage + 1)}
+                  <Button
+                    buttonStyle="plain"
+                    action={() => handlePageChange(currentPage + 1)}
                   >
-                    <Image
-                      systemName="chevron.right"
-                      font="subheadline"
-                      fontWeight="semibold"
-                      foregroundStyle="systemBlue"
-                    />
-                  </ZStack>
+                    <ZStack
+                      alignment="center"
+                      frame={{ width: 38, height: 38 }}
+                      glassEffect={appInteractiveGlass("circle")}
+                      contentShape="circle"
+                      shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+                    >
+                      <Image
+                        systemName="chevron.right"
+                        font="subheadline"
+                        fontWeight="semibold"
+                        foregroundStyle="systemBlue"
+                      />
+                    </ZStack>
+                  </Button>
                 ) : null}
               </HStack>
             </HStack>

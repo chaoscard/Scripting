@@ -1302,20 +1302,25 @@ export function NovelDetailView(props: { novelID: number }) {
                             {/* 左侧区域（固定宽 80，上一页按钮靠左，第一页时隐藏） */}
                             <HStack alignment="center" frame={{ width: 80, alignment: "leading" }}>
                               {currentPage > 1 ? (
-                                <ZStack
-                                  alignment="center"
-                                  frame={{ width: 36, height: 36 }}
-                                  glassEffect={appGlass("circle")}
-                                  contentShape="circle"
-                                  onTapGesture={() => handlePageChange(currentPage - 1)}
+                                <Button
+                                  buttonStyle="plain"
+                                  action={() => handlePageChange(currentPage - 1)}
                                 >
-                                  <Image
-                                    systemName="chevron.left"
-                                    font="subheadline"
-                                    fontWeight="semibold"
-                                    foregroundStyle="tintColor"
-                                  />
-                                </ZStack>
+                                  <ZStack
+                                    alignment="center"
+                                    frame={{ width: 36, height: 36 }}
+                                    glassEffect={appInteractiveGlass("circle")}
+                                    contentShape="circle"
+                                    shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+                                  >
+                                    <Image
+                                      systemName="chevron.left"
+                                      font="subheadline"
+                                      fontWeight="semibold"
+                                      foregroundStyle="tintColor"
+                                    />
+                                  </ZStack>
+                                </Button>
                               ) : null}
                             </HStack>
 
@@ -1329,8 +1334,9 @@ export function NovelDetailView(props: { novelID: number }) {
                                   spacing={6}
                                   alignment="center"
                                   padding={{ horizontal: 14, vertical: 8 }}
-                                  glassEffect={appGlass("capsule")}
+                                  glassEffect={appInteractiveGlass("capsule")}
                                   contentShape="capsule"
+                                  shadow={{ color: "#0000002E", radius: 8, y: 2 }}
                                 >
                                   <Text font="body" foregroundStyle="label">
                                     {currentPage} / {totalPages}
@@ -1360,42 +1366,49 @@ export function NovelDetailView(props: { novelID: number }) {
 
                             {/* 右侧区域（固定宽 80，书签和下一页按钮靠右，最后一页隐藏下一页按钮） */}
                             <HStack spacing={8} alignment="center" frame={{ width: 80, alignment: "trailing" }}>
-                              <ZStack
-                                alignment="center"
-                                frame={{ width: 36, height: 36 }}
-                                glassEffect={appGlass("circle")}
-                                contentShape="circle"
-                                onTapGesture={
-                                  !markerBusy
-                                    ? () => {
-                                        void handleToggleMarker()
-                                      }
-                                    : undefined
-                                }
+                              <Button
+                                buttonStyle="plain"
+                                disabled={markerBusy}
+                                action={() => {
+                                  void handleToggleMarker()
+                                }}
                               >
-                                <Image
-                                  systemName={markerPage === currentPage ? "book.pages.fill" : "book.pages"}
-                                  font="subheadline"
-                                  fontWeight="semibold"
-                                  foregroundStyle={markerPage === currentPage ? "tintColor" : "secondaryLabel"}
-                                />
-                              </ZStack>
-
-                              {currentPage < totalPages ? (
                                 <ZStack
                                   alignment="center"
                                   frame={{ width: 36, height: 36 }}
-                                  glassEffect={appGlass("circle")}
+                                  glassEffect={appInteractiveGlass("circle")}
                                   contentShape="circle"
-                                  onTapGesture={() => handlePageChange(currentPage + 1)}
+                                  shadow={{ color: "#0000002E", radius: 8, y: 2 }}
                                 >
                                   <Image
-                                    systemName="chevron.right"
+                                    systemName={markerPage === currentPage ? "book.pages.fill" : "book.pages"}
                                     font="subheadline"
                                     fontWeight="semibold"
-                                    foregroundStyle="tintColor"
+                                    foregroundStyle={markerPage === currentPage ? "tintColor" : "secondaryLabel"}
                                   />
                                 </ZStack>
+                              </Button>
+
+                              {currentPage < totalPages ? (
+                                <Button
+                                  buttonStyle="plain"
+                                  action={() => handlePageChange(currentPage + 1)}
+                                >
+                                  <ZStack
+                                    alignment="center"
+                                    frame={{ width: 36, height: 36 }}
+                                    glassEffect={appInteractiveGlass("circle")}
+                                    contentShape="circle"
+                                    shadow={{ color: "#0000002E", radius: 8, y: 2 }}
+                                  >
+                                    <Image
+                                      systemName="chevron.right"
+                                      font="subheadline"
+                                      fontWeight="semibold"
+                                      foregroundStyle="tintColor"
+                                    />
+                                  </ZStack>
+                                </Button>
                               ) : null}
                             </HStack>
                           </HStack>
