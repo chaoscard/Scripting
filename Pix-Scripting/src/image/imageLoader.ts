@@ -286,9 +286,11 @@ function cacheFileOf(entry: CacheEntry): string {
 
 // 动图 reconcile 会递归统计每个作品的帧目录，原先是静态清理同步路径上的固定开销。
 // 拆成独立任务并限频，避免与静态修剪叠在同一帧。
-function scheduleUgoiraMaintenance(): void {
+// urgent 留给「用户刚改缓存上限」这种明确要回收空间的场景：跳过 60 秒门禁，
+// 否则改档位恰好落在上一次维护的 60 秒内时，动图那半边会被静默吞掉、迟迟不回收。
+function scheduleUgoiraMaintenance(urgent = false): void {
   const now = Date.now()
-  if (now - ugoiraMaintenanceAt < UGOIRA_MAINTENANCE_MIN_INTERVAL_MS) return
+  if (!urgent && now - ugoiraMaintenanceAt < UGOIRA_MAINTENANCE_MIN_INTERVAL_MS) return
   ugoiraMaintenanceAt = now
   setTimeout(() => {
     try {
@@ -411,8 +413,9 @@ function runTrimSlice(): void {
 
 // 按 LRU 清理超出上限的缓存。对外语义不变（越线即开始修剪），
 // 但实际删除分片执行，不再在调用帧内同步完成。
-export function enforceCacheLimit(onDone?: () => void): void {
-  scheduleUgoiraMaintenance()
+// urgentMaintenance：改额度专用，让动图半边不被限频挡掉。
+export function enforceCacheLimit(onDone?: () => void, urgentMaintenance = false): void {
+  scheduleUgoiraMaintenance(urgentMaintenance)
   if (trimInProgress) {
     // 已有修剪在进行：把回调挂到它的收尾，保证调用方读到清理后的账本。
     if (onDone) trimDoneCallbacks.push(onDone)

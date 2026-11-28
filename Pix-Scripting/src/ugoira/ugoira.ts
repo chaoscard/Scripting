@@ -50,7 +50,6 @@ let taskSequence = 0
 let ugoiraMetaSaveTimer: number | null = null
 const UGOIRA_RECONCILE_MS = 300_000
 let lastReconcileTime: number | null = null
-let lastLimitMB: number | null | undefined
 let sizeMaintenancePending = false
 const inflightTasks = new Map<number, Promise<UgoiraFramesResult>>()
 const memoryFramesCache = new Map<number, UgoiraFramesResult>()
@@ -488,14 +487,14 @@ async function extractZipEntries(zipPath: string, destDir: string): Promise<void
 export function enforceUgoiraCacheLimit(forceReconcile = true): void {
   const settings = loadSettings()
   if (settings.cacheLimitMB == null) {
-    lastLimitMB = null
     return
   }
   const now = Date.now()
-  const limitChanged = lastLimitMB !== settings.cacheLimitMB
   // 核账（递归扫帧目录）与淘汰解耦：淘汰只需账本里的 size，每次维护都能跑；
   // 核账才做目录遍历，降到 5 分钟一次或确有待重算时。
-  const reconcile = forceReconcile || limitChanged || sizeMaintenancePending ||
+  // 改额度不触发核账：额度只是阈值，账本尺寸已够用，换阈值后按现有 size 重算淘汰即可；
+  // 否则在设置页每改一次档位就要全量扫一遍帧目录（纯耗时不改结果）。
+  const reconcile = forceReconcile || sizeMaintenancePending ||
     lastReconcileTime == null || now < lastReconcileTime ||
     now - lastReconcileTime >= UGOIRA_RECONCILE_MS
   if (!flushPendingTouches()) return
@@ -530,7 +529,6 @@ export function enforceUgoiraCacheLimit(forceReconcile = true): void {
       if (v.lastAccess == null) { v.lastAccess = now; changed = true }
     }
   }
-  lastLimitMB = settings.cacheLimitMB
   sizeMaintenancePending = reconcileFailed
   const entries = Object.entries(meta)
   let total = entries.reduce((sum, [, v]) => sum + (v.size || 0), 0)
@@ -585,7 +583,6 @@ export function ugoiraCacheUsageBytes(): number {
 export function clearUgoiraCache(): void {
   cacheGeneration += 1
   lastReconcileTime = null
-  lastLimitMB = undefined
   sizeMaintenancePending = false
   pendingTouches.clear()
   memoryFramesCache.clear()

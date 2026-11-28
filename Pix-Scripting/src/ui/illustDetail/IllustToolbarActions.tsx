@@ -90,6 +90,49 @@ export function renderIllustToolbarActions(props: IllustToolbarActionsProps): Vi
   const hideToolbarFollow = !isAppleMusic && quickActionEnabled && quickActionType === "follow"
   const hasFreedSlot = hideToolbarBookmark || hideToolbarFollow
 
+  // 「信息」组的数据源：行内显示 label：text，单行复制时取裸值 copy；
+  // 末尾的「复制全部信息」复用同一份数据，避免两处文案各自漂移。
+  const infoEntries: { label: string; text: string; copy: string }[] = [
+    {
+      label: "作者",
+      text: illust.user?.name ?? "未知",
+      copy: illust.user?.name ?? "",
+    },
+    {
+      label: "UID",
+      text: String(illust.user?.id ?? 0),
+      copy: String(illust.user?.id ?? ""),
+    },
+    { label: "标题", text: illust.title ?? "未命名", copy: illust.title ?? "" },
+    { label: "PID", text: String(illust.id), copy: String(illust.id) },
+  ]
+  if (resolvedSeriesID) {
+    infoEntries.push({
+      label: "系列",
+      text: resolvedSeriesTitle || "未命名系列",
+      copy: resolvedSeriesTitle ?? "",
+    })
+    infoEntries.push({
+      label: "SID",
+      text: String(resolvedSeriesID),
+      copy: String(resolvedSeriesID),
+    })
+  }
+  if (pageCount > 1) {
+    infoEntries.push({
+      label: "页数",
+      text: `${pageCount}页`,
+      copy: `${pageCount}页`,
+    })
+  }
+  if (illust.width && illust.height) {
+    infoEntries.push({
+      label: "分辨率",
+      text: `${illust.width}×${illust.height}`,
+      copy: `${illust.width}×${illust.height}`,
+    })
+  }
+
   return [
     ...(isAppleMusic
       ? [
@@ -295,46 +338,22 @@ export function renderIllustToolbarActions(props: IllustToolbarActionsProps): Vi
       )}
       <Divider />
       <Menu title="信息" systemImage="info.circle">
-        <Button
-          title={`作者：${illust.user?.name ?? "未知"}`}
-          action={() => Pasteboard.setString(illust.user?.name ?? "")}
-        />
-        <Button
-          title={`UID：${illust.user?.id ?? 0}`}
-          action={() => Pasteboard.setString(String(illust.user?.id ?? ""))}
-        />
-        <Button
-          title={`标题：${illust.title ?? "未命名"}`}
-          action={() => Pasteboard.setString(illust.title ?? "")}
-        />
-        <Button
-          title={`PID：${illust.id}`}
-          action={() => Pasteboard.setString(String(illust.id))}
-        />
-        {Boolean(resolvedSeriesID) && (
+        {infoEntries.map((entry) => (
           <Button
-            title={`系列：${resolvedSeriesTitle || "未命名系列"}`}
-            action={() => Pasteboard.setString(resolvedSeriesTitle ?? "")}
+            title={`${entry.label}：${entry.text}`}
+            action={() => Pasteboard.setString(entry.copy)}
           />
-        )}
-        {Boolean(resolvedSeriesID) && (
-          <Button
-            title={`SID：${resolvedSeriesID}`}
-            action={() => Pasteboard.setString(String(resolvedSeriesID))}
-          />
-        )}
-        {pageCount > 1 && (
-          <Button
-            title={`页数：${pageCount}页`}
-            action={() => Pasteboard.setString(`页数：${pageCount}页`)}
-          />
-        )}
-        {Boolean(illust.width && illust.height) && (
-          <Button
-            title={`分辨率：${illust.width}×${illust.height}`}
-            action={() => Pasteboard.setString(`分辨率：${illust.width}×${illust.height}`)}
-          />
-        )}
+        ))}
+        <Divider />
+        <Button
+          title="复制全部信息"
+          systemImage="doc.on.doc"
+          action={() =>
+            Pasteboard.setString(
+              infoEntries.map((entry) => `${entry.label}：${entry.text}`).join("\n")
+            )
+          }
+        />
       </Menu>
     </Menu>,
     ...(isFullScreenPad && !isAppleMusic && !hasFreedSlot

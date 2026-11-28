@@ -208,7 +208,7 @@ export function SettingsView() {
 
   useEffect(() => {
     refreshHistoryTotal()
-    // 缓存占用进页算一次（含动图目录递归扫描），修改额度与清空缓存时再刷新。
+    // 缓存占用进页算一次（静态图与动图都走账本求和，不再递归扫目录），修改额度与清空缓存时再刷新。
     refreshCacheSize()
     const unsubscribeSettings = onSettingsChanged(() => {
       setSettings(loadSettings())
@@ -1944,7 +1944,8 @@ export function SettingsView() {
             const cacheLimitMB = value === "unlimited" ? null : Number(value)
             update({ cacheLimitMB })
             // 修剪已改为分片异步执行，收敛后再统计；立即统计会读到清理前的旧值。
-            enforceCacheLimit(() => refreshCacheSize())
+            // 第二个参数让动图半边也跳过 60 秒限频：改额度是明确的「立刻回收」意图。
+            enforceCacheLimit(() => refreshCacheSize(), true)
           }}>
             {CACHE_LIMIT_VALUES.map((limit) => <Text key={limit} tag={String(limit)}>{limit}M</Text>)}
             <Text tag="unlimited">无限</Text>
