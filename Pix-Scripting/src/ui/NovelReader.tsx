@@ -438,6 +438,25 @@ export function groupChunksByPage(chunks: NovelChunkItem[]): NovelPageBlock[] {
   return pages
 }
 
+/**
+ * 目次条目：来自正文里的 [chapter:…] 节点。
+ * 标题在解析阶段已剥离过 [b:…]，渲染时仍要再过一遍 formatPixivRubyText。
+ */
+export interface NovelChapterEntry {
+  id: string
+  title: string
+}
+
+export function getNovelChapters(items: NovelChunkItem[]): NovelChapterEntry[] {
+  const chapters: NovelChapterEntry[] = []
+  for (const item of items) {
+    if (item.type === "chapter" && item.title) {
+      chapters.push({ id: item.id, title: item.title })
+    }
+  }
+  return chapters
+}
+
 function getLocalImageDataUrl(filePath: string): string | null {
   try {
     if (!FileManager.existsSync(filePath)) return null
@@ -1416,6 +1435,41 @@ ${themeCssVars}
         }
       }, 120);
     });
+    // ---- 浮动控件显隐：滚动时隐藏、停下后显示；轻点正文切换（与沉浸阅读器同口径）----
+    var chromeScrollTimer = null;
+    var chromeScrolling = false;
+    function postChromeScrollState(scrolling) {
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onScrollState) {
+        window.webkit.messageHandlers.onScrollState.postMessage({ scrolling: scrolling });
+      }
+    }
+    function notifyChromeScrolling() {
+      if (isRestoringOrResizing) return;
+      if (!chromeScrolling) {
+        chromeScrolling = true;
+        postChromeScrollState(true);
+      }
+      if (chromeScrollTimer) clearTimeout(chromeScrollTimer);
+      chromeScrollTimer = setTimeout(function() {
+        chromeScrolling = false;
+        postChromeScrollState(false);
+      }, 1400);
+    }
+    window.addEventListener("scroll", notifyChromeScrolling, { passive: true });
+    if (vContainer) vContainer.addEventListener("scroll", notifyChromeScrolling, { passive: true });
+    document.addEventListener("click", function(e) {
+      var selection = window.getSelection();
+      if (selection && selection.toString().trim().length > 0) return;
+      var target = e.target;
+      if (!target || !target.closest) return;
+      if (target.closest("button") || target.closest("a") || target.closest("img") || target.closest(".pixiv-illust-card") || target.closest(".illust-placeholder")) {
+        return;
+      }
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.toggleControls) {
+        window.webkit.messageHandlers.toggleControls.postMessage({});
+      }
+    });
+
     document.addEventListener("visibilitychange", function() {
       reportProgress();
     });
@@ -1439,8 +1493,11 @@ function NovelVerticalReaderView(props: {
   ambientEnabled?: boolean
   ambientPalette?: IllustAmbientPalette | null
   ambientAlgorithm?: AmbientAlgorithm
+  jumpTarget?: { id: string; nonce: number } | null
   onProgressChange?: (page: number, chunkId?: string) => void
   onJumpToPage?: (page: number) => void
+  onToggleChrome?: () => void
+  onScrollStateChange?: (scrolling: boolean) => void
 }) {
   const {
     novelId,
@@ -1451,8 +1508,11 @@ function NovelVerticalReaderView(props: {
     ambientEnabled,
     ambientPalette,
     ambientAlgorithm,
+    jumpTarget,
     onProgressChange,
     onJumpToPage,
+    onToggleChrome,
+    onScrollStateChange,
   } = props
 
   const { height: screenHeight, isiPad, isLandscape } = useLayoutMetrics()
@@ -1496,6 +1556,10 @@ function NovelVerticalReaderView(props: {
   onProgressChangeRef.current = onProgressChange
   const onJumpToPageRef = useRef(onJumpToPage)
   onJumpToPageRef.current = onJumpToPage
+  const onToggleChromeRef = useRef(onToggleChrome)
+  onToggleChromeRef.current = onToggleChrome
+  const onScrollStateChangeRef = useRef(onScrollStateChange)
+  onScrollStateChangeRef.current = onScrollStateChange
   const novelIdRef = useRef(novelId)
   novelIdRef.current = novelId
   const currentChunkIdRef = useRef<string | null>(targetChunkId ?? null)
@@ -1571,6 +1635,21 @@ function NovelVerticalReaderView(props: {
     return () => clearTimeout(timer)
   }, [containerHeight])
 
+  // 外部（目录 / 正文里的 [jump:]）下发的跳转：竖排正文在 WebView 内部，
+  // SwiftUI 的 ScrollViewReader 找不到章节节点，只能转成 JS 调用。
+  useEffect(() => {
+    if (!jumpTarget) return
+    const ctrl = controllerRef.current
+    if (!ctrl) return
+    const script = `if (window.restoreToChunk) { window.restoreToChunk(${JSON.stringify(
+      jumpTarget.id
+    )}); }`
+    const timer = setTimeout(() => {
+      void ctrl.evaluateJavaScript(script).catch(() => {})
+    }, 60)
+    return () => clearTimeout(timer)
+  }, [jumpTarget?.nonce])
+
   // 同一控制器的 message handler 只注册一次，回调从 ref 读取最新业务状态。
   useEffect(() => {
     const ctrl = controllerRef.current
@@ -1614,6 +1693,14 @@ function NovelVerticalReaderView(props: {
         const target = routeForDescriptionLink(url) ?? url
         requestPixivRoute(target)
       }
+    }).catch(() => {})
+
+    void ctrl.addScriptMessageHandler("toggleControls", () => {
+      onToggleChromeRef.current?.()
+    }).catch(() => {})
+
+    void ctrl.addScriptMessageHandler("onScrollState", (data: any) => {
+      onScrollStateChangeRef.current?.(Boolean(data?.scrolling))
     }).catch(() => {})
 
   }, [])
@@ -1799,7 +1886,10 @@ export function NovelReaderView(props: {
   ambientPalette?: IllustAmbientPalette | null
   ambientAlgorithm?: AmbientAlgorithm
   onJumpToPage?: (page: number) => void
-  onReady?: (totalPages: number) => void
+  jumpTarget?: { id: string; nonce: number } | null
+  onToggleChrome?: () => void
+  onScrollStateChange?: (scrolling: boolean) => void
+  onReady?: (totalPages: number, chapters: NovelChapterEntry[]) => void
   onProgressChange?: (page: number, chunkId?: string) => void
   onChunkVisible?: (chunkId: string) => void
 }) {
@@ -1816,6 +1906,9 @@ export function NovelReaderView(props: {
     onReady,
     onProgressChange,
     onChunkVisible,
+    jumpTarget,
+    onToggleChrome,
+    onScrollStateChange,
   } = props
 
   const [settings, setSettings] = useState<NovelReaderSettings>(() =>
@@ -1839,7 +1932,6 @@ export function NovelReaderView(props: {
 
   const [asyncChunks, setAsyncChunks] = useState<NovelChunkItem[] | null>(null)
   const chunks = syncChunks ?? asyncChunks ?? []
-  const pageBlocks = useMemo(() => groupChunksByPage(chunks), [chunks])
 
   const onReadyRef = useRef(onReady)
   onReadyRef.current = onReady
@@ -1849,7 +1941,7 @@ export function NovelReaderView(props: {
     if (syncChunks) {
       setAsyncChunks(null)
       const total = Math.max(1, groupChunksByPage(syncChunks).length)
-      onReadyRef.current?.(total)
+      onReadyRef.current?.(total, getNovelChapters(syncChunks))
       return
     }
 
@@ -1858,7 +1950,7 @@ export function NovelReaderView(props: {
       if (active) {
         setAsyncChunks(parsed)
         const total = Math.max(1, groupChunksByPage(parsed).length)
-        onReadyRef.current?.(total)
+        onReadyRef.current?.(total, getNovelChapters(parsed))
       }
     })
 
@@ -1893,17 +1985,20 @@ export function NovelReaderView(props: {
         ambientEnabled={ambientEnabled}
         ambientPalette={ambientPalette}
         ambientAlgorithm={ambientAlgorithm}
+        jumpTarget={jumpTarget}
         onProgressChange={(page, chunkId) => {
           onProgressChange?.(page, chunkId)
           if (chunkId) onChunkVisible?.(chunkId)
         }}
         onJumpToPage={onJumpToPage}
+        onToggleChrome={onToggleChrome}
+        onScrollStateChange={onScrollStateChange}
       />
     )
   }
 
   // 横向排版模式（原生 SwiftUI 节点树，直接融入外层 ScrollView 参与整页连续平滑滚动与 0ms 精确跳转）
-  if (pageBlocks.length === 0) {
+  if (chunks.length === 0) {
     return (
       <VStack spacing={0} frame={{ maxWidth: "infinity", height: 60 }} alignment="center">
         <Spacer />
@@ -1913,24 +2008,23 @@ export function NovelReaderView(props: {
     )
   }
 
-  // 仅获取当前页的数据块
-  const currentBlock =
-    pageBlocks.find((b) => b.page === currentPage) ?? pageBlocks[0]
-
   return (
     <VStack
       scrollTargetLayout={true}
       alignment="leading"
       spacing={0}
       frame={{ maxWidth: "infinity" }}
+      onTapGesture={onToggleChrome}
     >
       {/* 顶部锚点 */}
       <VStack key="novel-top-anchor" frame={{ height: 0 }} />
 
       {/* 第 1 页的书签样式由 page-1 分页节点统一渲染（与第 2 页及以上一致），此处不再单独提示 */}
 
-      {/* 渲染当前页的内容，每个分块挂载精准 key (SwiftUI 节点标识符)，直接作为 scrollTargetLayout 的直接子节点，支持 ScrollViewReader 0ms 精确定位与实时进度感知 */}
-      {currentBlock.items.map((item) => (
+      {/* 整篇一次渲染：多页合并为同一页面，[newpage] 只作为正文里的「第 N 页」分隔条存在。
+          每个分块挂载精准 key (SwiftUI 节点标识符)，直接作为 scrollTargetLayout 的直接子节点，
+          供目录 / 书签 / [jump:] 的 ScrollViewReader 精确定位与实时进度感知。 */}
+      {chunks.map((item) => (
         <VStack
           key={item.id}
           alignment="leading"

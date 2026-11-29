@@ -45,7 +45,9 @@ import { NovelTypographySheet } from "./NovelTypographySheet"
 import type { PixivIllustration, PixivNovel, PixivNovelDetail, TextEmbeddedImage } from "../types"
 import {
   escapeHtml,
+  formatPixivRubyText,
   formatPixivRubyToHtml,
+  getNovelChapters,
   groupChunksByPage,
   parseNovelToChunks,
   type NovelChunkItem,
@@ -1873,6 +1875,24 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
     return Math.max(1, groupChunksByPage(chunks).length)
   }, [chunks])
 
+  // 目录条目：与详情页同口径——章节优先，只有 [newpage] 的多页小说按页兜底
+  const tocItems = useMemo(() => {
+    if (totalPages <= 1) return []
+    const chapters = getNovelChapters(chunks)
+    if (chapters.length > 0) {
+      return chapters.map((chapter, index) => ({
+        id: chapter.id,
+        label: `${index + 1}. ${formatPixivRubyText(chapter.title)}`,
+      }))
+    }
+    return Array.from({ length: totalPages }, (_, index) => ({
+      id: `page-${index + 1}`,
+      label: `第 ${index + 1} 页`,
+    }))
+  }, [chunks, totalPages])
+  // Scripting 的 Menu 会把子项按「最后一项在最上面」渲染，翻转一次才是从小到大
+  const tocMenuItems = useMemo(() => [...tocItems].reverse(), [tocItems])
+
   // 图片缓存
   const [imageCache, setImageCache] = useState<
     Record<string, { dataUrl: string; title?: string; author?: string; illustId?: number }>
@@ -1965,6 +1985,24 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
       }
     },
     [onJumpToPage]
+  )
+
+  // 目录跳转：章节 / 页码节点都在 WebView 内部，直接 scrollIntoView
+  const handleTOCJump = useCallback(
+    (targetId: string, page?: number) => {
+      triggerHaptic("light")
+      if (page && !isNaN(page) && page !== currentPage) {
+        setCurrentPage(page)
+      }
+      const ctrl = controllerRef.current
+      if (!ctrl) return
+      const script = `
+        var el = document.getElementById(${JSON.stringify(targetId)});
+        if (el) el.scrollIntoView({ inline: 'start', block: 'start', behavior: 'smooth' });
+      `
+      void ctrl.evaluateJavaScript(script).catch(() => {})
+    },
+    [currentPage]
   )
 
   // 沉浸阅读器内部静默换章管线（不退出全屏，瞬时无缝切章）
@@ -2353,6 +2391,43 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
           </Button>
 
           <Spacer />
+
+          {/* 右上角：目录（章节优先，无章节的多页小说按页兜底） */}
+          {tocItems.length > 0 ? (
+            <Menu
+              label={
+                <ZStack
+                  alignment="center"
+                  frame={{ width: 44, height: 44 }}
+                  glassEffect={appInteractiveGlass("circle")}
+                  contentShape="circle"
+                  shadow={shadowFloat}
+                >
+                  <Image
+                    systemName="list.bullet"
+                    font="body"
+                    fontWeight="medium"
+                    foregroundStyle="label"
+                  />
+                </ZStack>
+              }
+            >
+              {tocMenuItems.map((item) => (
+                <Button
+                  key={item.id}
+                  title={item.label}
+                  action={() =>
+                    handleTOCJump(
+                      item.id,
+                      item.id.startsWith("page-")
+                        ? parseInt(item.id.slice(5), 10)
+                        : undefined
+                    )
+                  }
+                />
+              ))}
+            </Menu>
+          ) : null}
 
           {/* 右上角：版式设置按钮 */}
           <Button

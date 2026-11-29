@@ -3,7 +3,6 @@ import {
   Device,
   Divider,
   FlowLayout,
-  GlassEffectContainer,
   Group,
   HStack,
   Image,
@@ -116,7 +115,8 @@ import {
   TagChip,
 } from "./components"
 import { SeriesEpisodePager } from "./SeriesEpisodePager"
-import { NovelReaderView, NovelReaderWebView } from "./NovelReader"
+import { formatPixivRubyText, NovelReaderView, NovelReaderWebView } from "./NovelReader"
+import type { NovelChapterEntry } from "./NovelReader"
 import { ConnectionRow } from "./components/ConnectionRow"
 import { NovelImmersiveReaderView } from "./NovelImmersiveReader"
 import {
@@ -215,6 +215,30 @@ export function NovelDetailView(props: { novelID: number }) {
     () => initialProgress?.page ?? getCachedNovelMarker(novelID) ?? 1
   )
   const [totalPages, setTotalPages] = useState(1)
+  const [chapters, setChapters] = useState<NovelChapterEntry[]>([])
+  // 目录条目：有 [chapter:] 就按章节；只有 [newpage] 的小说退化为按页（标题直接用「第 N 页」）。
+  // 必须放在任何提前 return（loading / error）之前，否则 hook 顺序会变。
+  const tocItems = useMemo(() => {
+    // 改动范围只在多页小说：单页小说即使写了 [chapter:] 也不出现目录
+    if (totalPages <= 1) return []
+    if (chapters.length > 0) {
+      return chapters.map((chapter, index) => ({
+        id: chapter.id,
+        label: `${index + 1}. ${formatPixivRubyText(chapter.title)}`,
+      }))
+    }
+    return Array.from({ length: totalPages }, (_, index) => ({
+      id: `page-${index + 1}`,
+      label: `第 ${index + 1} 页`,
+    }))
+  }, [chapters, totalPages])
+  // Scripting 的 Menu 会把子项按「最后一项在最上面」渲染（实测：第 12 页在顶部、第 1 页在底部），
+  // 所以这里翻转一次，菜单里才是从小到大的顺序。
+  const tocMenuItems = useMemo(() => [...tocItems].reverse(), [tocItems])
+  // 浮动控件（快捷球 + 目录球）显隐：滚动时淡出，轻点正文切换
+  const [chromeVisible, setChromeVisible] = useState(true)
+  // 竖排正文的跳转指令：竖排跑在 WebView 里，SwiftUI 滚不到，只能下发给它
+  const [jumpTarget, setJumpTarget] = useState<{ id: string; nonce: number } | null>(null)
   const [markerBusy, setMarkerBusy] = useState(false)
   const [quickActionEnabled, setQuickActionEnabled] = useState(
     () => loadSettings().quickActionButtonEnabled
@@ -224,9 +248,6 @@ export function NovelDetailView(props: { novelID: number }) {
   )
   const [quickActionPos, setQuickActionPos] = useState(
     () => loadSettings().quickActionButtonPosition
-  )
-  const [immersiveReaderEnabled, setImmersiveReaderEnabled] = useState(
-    () => loadSettings().novelImmersiveReaderEnabled
   )
   const [pageLayout, setPageLayout] = useState(() => loadSettings().pageLayout)
   const isAppleMusic = pageLayout === "appleMusic"
@@ -250,6 +271,8 @@ export function NovelDetailView(props: { novelID: number }) {
   const errorRef = useLatest(error)
   const readerSettingsRef = useLatest(readerSettings)
   const currentPageRef = useLatest(currentPage)
+  // 滚动时静默跟踪的「当前第几页」，只给书签接口与进度记录用，不驱动 UI
+  const visiblePageRef = useRef<number | null>(null)
   const recordedIDRef = useRef<number | null>(null)
 
   useEffect(() => {
@@ -638,7 +661,6 @@ export function NovelDetailView(props: { novelID: number }) {
       setQuickActionEnabled(settings.quickActionButtonEnabled)
       setQuickActionType(settings.quickActionButtonAction)
       setQuickActionPos(settings.quickActionButtonPosition)
-      setImmersiveReaderEnabled(settings.novelImmersiveReaderEnabled)
       setPageLayout(settings.pageLayout)
       const current = novelRef.current
       if (current) {
@@ -784,24 +806,65 @@ export function NovelDetailView(props: { novelID: number }) {
     }
   }
 
-  const handlePageChange = useCallback((newPage: number) => {
-    if (newPage < 1) return
-    setCurrentPage(newPage)
-    initialScrollChunkIdRef.current = null
-    lastRecordedChunkRef.current = null
-    isRestoringScrollRef.current = false
-    hasRestoredScrollRef.current = true
-    scrollPos.setValue("novel-top-anchor")
-    recordNovelProgress(novelID, newPage, undefined, true)
-    try {
-      proxyRef.current?.scrollTo("novel-top-anchor", "top")
-    } catch {
-      // ignore
-    }
-  }, [novelID, scrollPos])
+  // 翻页器已移除：这里只剩 [jump:N] 与沉浸阅读跳页两个调用方，
+  // 行为从「切页 + 回到顶部」改成「滚到正文里的第 N 页分隔条」。
+  const handlePageChange = useCallback(
+    (newPage: number) => {
+      if (newPage < 1) return
+      const clamped = totalPages > 1 ? Math.min(newPage, totalPages) : newPage
+      setCurrentPage(clamped)
+      initialScrollChunkIdRef.current = null
+      lastRecordedChunkRef.current = null
+      hasRestoredScrollRef.current = true
+      const target = totalPages > 1 ? `page-${clamped}` : "novel-top-anchor"
+      scrollPos.setValue(target)
+      recordNovelProgress(novelID, clamped, undefined, true)
+      isRestoringScrollRef.current = true
+      if (readerSettingsRef.current.layoutDirection === "vertical") {
+        setJumpTarget({ id: target, nonce: Date.now() })
+      } else {
+        try {
+          proxyRef.current?.scrollTo(target, "top")
+        } catch {
+          // ignore
+        }
+      }
+      setTimeout(() => {
+        isRestoringScrollRef.current = false
+      }, 400)
+    },
+    [novelID, scrollPos, totalPages]
+  )
 
-  const handleReaderReady = useCallback((parsedTotalPages: number) => {
+  // 目录跳转：整篇渲染后章节节点一定存在，直接滚到对应节点
+  const handleTOCJump = useCallback(
+    (chunkId: string) => {
+      triggerHaptic("light")
+      initialScrollChunkIdRef.current = null
+      lastRecordedChunkRef.current = null
+      hasRestoredScrollRef.current = true
+      isRestoringScrollRef.current = true
+      scrollPos.setValue(chunkId)
+      // 竖排：章节节点在 WebView 内部，只能转成 JS 跳转；横排：直接滚原生节点
+      if (readerSettingsRef.current.layoutDirection === "vertical") {
+        setJumpTarget({ id: chunkId, nonce: Date.now() })
+      } else {
+        try {
+          proxyRef.current?.scrollTo(chunkId, "top")
+        } catch {
+          // ignore
+        }
+      }
+      setTimeout(() => {
+        isRestoringScrollRef.current = false
+      }, 400)
+    },
+    [scrollPos]
+  )
+
+  const handleReaderReady = useCallback((parsedTotalPages: number, parsedChapters: NovelChapterEntry[]) => {
     setTotalPages(parsedTotalPages)
+    setChapters(parsedChapters)
     setReaderReady(true)
     setCurrentPage((prev) => {
       if (prev > parsedTotalPages) return parsedTotalPages
@@ -867,7 +930,7 @@ export function NovelDetailView(props: { novelID: number }) {
   }
 
   async function handleToggleMarker() {
-    const target = currentPage || markerPage || 1
+    const target = visiblePageRef.current ?? (currentPage || markerPage || 1)
     await handleToggleSpecificPageMarker(target)
   }
 
@@ -1150,39 +1213,42 @@ export function NovelDetailView(props: { novelID: number }) {
     )
   }
 
-  function renderImmersiveButton() {
-    if (!current || !immersiveReaderEnabled) return null
+  // 目录按钮：接管原沉浸阅读浮球的位置，只在多页小说且目录非空时出现
+  function renderTOCButton() {
+    if (!current || tocItems.length === 0) return null
 
     return (
-      <Button
-        buttonStyle="plain"
-        disabled={!text}
-        action={() => setShowImmersiveReader(true)}
+      <Menu
+        label={
+          <ZStack
+            alignment="center"
+            frame={{ width: 46, height: 46 }}
+            glassEffect={appInteractiveGlass("circle")}
+            contentShape="circle"
+            shadow={shadowFloat}
+          >
+            <Image
+              systemName="list.bullet"
+              font="headline"
+              fontWeight="semibold"
+              foregroundStyle="label"
+            />
+          </ZStack>
+        }
       >
-        <ZStack
-          alignment="center"
-          frame={{ width: 46, height: 46 }}
-          glassEffect={appInteractiveGlass("circle")}
-          contentShape="circle"
-          shadow={shadowFloat}
-        >
-          <Image
-            systemName="arrow.up.left.and.arrow.down.right"
-            font="headline"
-            fontWeight="semibold"
-            foregroundStyle={text ? "label" : "secondaryLabel"}
-          />
-        </ZStack>
-      </Button>
+        {tocMenuItems.map((item) => (
+          <Button key={item.id} title={item.label} action={() => handleTOCJump(item.id)} />
+        ))}
+      </Menu>
     )
   }
 
   function renderFloatingActionLayer() {
     if (!current) return null
 
-    const immersivePos = quickActionPos === "leading" ? "trailing" : "leading"
+    const tocPos = quickActionPos === "leading" ? "trailing" : "leading"
     const quickBtn = renderQuickButton()
-    const immersiveBtn = renderImmersiveButton()
+    const tocBtn = renderTOCButton()
 
     const bottomPadding = 20 + bottomOverlayInset
 
@@ -1191,14 +1257,17 @@ export function NovelDetailView(props: { novelID: number }) {
         alignment="center"
         frame={{ maxWidth: "infinity" }}
         padding={{ bottom: bottomPadding, horizontal: 30 }}
+        opacity={chromeVisible ? 1 : 0}
+        animation={{ animation: Animation.smooth({ duration: 0.25 }), value: chromeVisible }}
+        allowsHitTesting={chromeVisible}
       >
         {/* 左侧区域 */}
-        {immersivePos === "leading" ? immersiveBtn : quickBtn}
+        {tocPos === "leading" ? tocBtn : quickBtn}
 
         <Spacer />
 
         {/* 右侧区域 */}
-        {immersivePos === "trailing" ? immersiveBtn : quickBtn}
+        {tocPos === "trailing" ? tocBtn : quickBtn}
       </HStack>
     )
   }
@@ -1240,6 +1309,10 @@ export function NovelDetailView(props: { novelID: number }) {
               isDisappearedRef.current = true
               flushNovelProgress()
             }}
+            onScrollPhaseChange={(oldPhase, newPhase) => {
+              // 与沉浸阅读器同口径：滚动开始淡出浮动控件，停下立即恢复
+              setChromeVisible(newPhase === "idle")
+            }}
             onScrollTargetVisibilityChange={{
               idType: "string",
               threshold: 0.15,
@@ -1262,8 +1335,18 @@ export function NovelDetailView(props: { novelID: number }) {
                 const ids = (rawIds as string[]).filter(Boolean)
                 if (!ids || ids.length === 0) return
 
-                // 优先查找正文分块
-                const visibleChunkId = ids.find((id) => isNovelChunkId(id))
+                // 页码 URL 已移除，但书签接口仍按页打点：静默跟随正文里的「第 N 页」分隔条，
+                // 只写 ref，不驱动任何页面重渲染。
+                const visiblePageId = ids.find((id) => id.startsWith("page-"))
+                if (visiblePageId) {
+                  const parsedPage = parseInt(visiblePageId.slice(5), 10)
+                  if (!isNaN(parsedPage)) visiblePageRef.current = parsedPage
+                }
+
+                // 优先查找正文分块（page-N 只作兜底，避免恢复进度时只能落到页首）
+                const visibleChunkId =
+                  ids.find((id) => isNovelChunkId(id) && !id.startsWith("page-")) ??
+                  ids.find((id) => isNovelChunkId(id))
                 const isHeaderVisible =
                   ids.includes("novel-header-content") || ids.includes("novel-top-anchor")
 
@@ -1297,7 +1380,11 @@ export function NovelDetailView(props: { novelID: number }) {
                   }
 
                   lastRecordedChunkRef.current = visibleChunkId
-                  recordNovelProgress(novelID, currentPageRef.current, visibleChunkId)
+                  recordNovelProgress(
+                    novelID,
+                    visiblePageRef.current ?? currentPageRef.current,
+                    visibleChunkId
+                  )
                 }
               },
             }}
@@ -1387,8 +1474,8 @@ export function NovelDetailView(props: { novelID: number }) {
                           : []),
                       ]),
                   <Menu label={<Image systemName="ellipsis.circle" />}>
-                    {/* iPad 分栏兜底：开关关着时底部不渲染浮球，改从「更多」进入 */}
-                    {isSplitViewActive && !immersiveReaderEnabled ? (
+                    {/* 沉浸阅读唯一入口：iPad 分栏下的「更多」菜单（单栏 / iPhone 不再提供） */}
+                    {isSplitViewActive ? (
                       <Button
                         title="沉浸阅读"
                         systemImage="arrow.up.left.and.arrow.down.right"
@@ -1396,7 +1483,7 @@ export function NovelDetailView(props: { novelID: number }) {
                         action={() => setShowImmersiveReader(true)}
                       />
                     ) : null}
-                    {isSplitViewActive && !immersiveReaderEnabled ? <Divider /> : null}
+                    {isSplitViewActive ? <Divider /> : null}
                     {!isAppleMusic && isFullScreenPad && !hasFreedSlot ? (
                       <Button
                         title="主页"
@@ -1677,6 +1764,9 @@ export function NovelDetailView(props: { novelID: number }) {
             title={current.title}
             markerPage={markerPage}
             currentPage={currentPage}
+            jumpTarget={jumpTarget}
+            onToggleChrome={() => setChromeVisible((prev) => !prev)}
+            onScrollStateChange={(scrolling) => setChromeVisible(!scrolling)}
             textEmbeddedImages={textEmbeddedImages}
             ambientEnabled={ambientEnabled}
             ambientPalette={ambientPalette}
@@ -1700,127 +1790,7 @@ export function NovelDetailView(props: { novelID: number }) {
           </VStack>
         )}
 
-        {/* 页数翻页器（内联在本话正文末尾，章节指示器上方）；单页没有可翻的页，整块不渲染 */}
-        {totalPages > 1 ? (
-          <VStack padding={{ horizontal: 20, top: 12, bottom: 8 }} frame={{ maxWidth: "infinity" }}>
-            <GlassEffectContainer>
-              <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-                {/* 左侧区域（固定宽 80，上一页按钮靠左，第一页时隐藏） */}
-                <HStack alignment="center" frame={{ width: 80, alignment: "leading" }}>
-                  {currentPage > 1 ? (
-                    <Button
-                      buttonStyle="plain"
-                      action={() => handlePageChange(currentPage - 1)}
-                    >
-                      <ZStack
-                        alignment="center"
-                        frame={{ width: 36, height: 36 }}
-                        glassEffect={appInteractiveGlass("circle")}
-                        contentShape="circle"
-                        shadow={shadowFloat}
-                      >
-                        <Image
-                          systemName="chevron.left"
-                          font="subheadline"
-                          fontWeight="semibold"
-                          foregroundStyle="tintColor"
-                        />
-                      </ZStack>
-                    </Button>
-                  ) : null}
-                </HStack>
-
-                <Spacer />
-
-                {/* 中间区域（独立页码毛玻璃胶囊选择器，始终严格居中） */}
-                <Menu
-                  menuStyle="borderlessButton"
-                  label={
-                    <HStack
-                      spacing={6}
-                      alignment="center"
-                      padding={{ horizontal: 14, vertical: 8 }}
-                      glassEffect={appInteractiveGlass("capsule")}
-                      contentShape="capsule"
-                      shadow={shadowFloat}
-                    >
-                      <Text font="body" foregroundStyle="label">
-                        {currentPage} / {totalPages}
-                      </Text>
-                      <Image
-                        systemName="chevron.up.chevron.down"
-                        font="caption"
-                        foregroundStyle="secondaryLabel"
-                      />
-                    </HStack>
-                  }
-                >
-                  <Picker
-                    title=""
-                    value={currentPage}
-                    onChanged={(val: number) => handlePageChange(Number(val))}
-                  >
-                    {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
-                      <Text key={p} tag={p}>
-                        {`第 ${p} 页${p === markerPage ? "（书签）" : ""}`}
-                      </Text>
-                    ))}
-                  </Picker>
-                </Menu>
-
-                <Spacer />
-
-                {/* 右侧区域（固定宽 80，书签和下一页按钮靠右，最后一页隐藏下一页按钮） */}
-                <HStack spacing={8} alignment="center" frame={{ width: 80, alignment: "trailing" }}>
-                  <Button
-                    buttonStyle="plain"
-                    disabled={markerBusy}
-                    action={() => {
-                      void handleToggleMarker()
-                    }}
-                  >
-                    <ZStack
-                      alignment="center"
-                      frame={{ width: 36, height: 36 }}
-                      glassEffect={appInteractiveGlass("circle")}
-                      contentShape="circle"
-                      shadow={shadowFloat}
-                    >
-                      <Image
-                        systemName={markerPage === currentPage ? "book.pages.fill" : "book.pages"}
-                        font="subheadline"
-                        fontWeight="semibold"
-                        foregroundStyle={markerPage === currentPage ? "tintColor" : "secondaryLabel"}
-                      />
-                    </ZStack>
-                  </Button>
-
-                  {currentPage < totalPages ? (
-                    <Button
-                      buttonStyle="plain"
-                      action={() => handlePageChange(currentPage + 1)}
-                    >
-                      <ZStack
-                        alignment="center"
-                        frame={{ width: 36, height: 36 }}
-                        glassEffect={appInteractiveGlass("circle")}
-                        contentShape="circle"
-                        shadow={shadowFloat}
-                      >
-                        <Image
-                          systemName="chevron.right"
-                          font="subheadline"
-                          fontWeight="semibold"
-                          foregroundStyle="tintColor"
-                        />
-                      </ZStack>
-                    </Button>
-                  ) : null}
-                </HStack>
-              </HStack>
-            </GlassEffectContainer>
-          </VStack>
-        ) : null}
+        {/* 页数翻页器已移除：多页合并到同一个页面后，页间导航交给底部的目录按钮 */}
 
         {/* 话数翻页器 */}
         <VStack key="novel-series-pager">
@@ -1979,8 +1949,7 @@ export function NovelDetailView(props: { novelID: number }) {
               }}
             />
           ),
-          isPresented:
-            (immersiveReaderEnabled || isSplitViewActive) && showImmersiveReader && Boolean(text),
+          isPresented: isSplitViewActive && showImmersiveReader && Boolean(text),
           onChanged: setShowImmersiveReader,
         }}
       />

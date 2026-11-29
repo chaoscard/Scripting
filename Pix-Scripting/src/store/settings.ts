@@ -248,7 +248,6 @@ export interface AppSettings {
   quickActionButtonAction: QuickActionButtonAction
   quickActionButtonPosition: QuickActionButtonPosition
   hapticFeedbackPreference: HapticFeedbackPreference
-  novelImmersiveReaderEnabled: boolean
   imageSourceMode: ImageSourceMode
   customImageBaseUrl: string
   apiGatewayMode: ApiGatewayMode
@@ -363,7 +362,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   quickActionButtonAction: "bookmark",
   quickActionButtonPosition: "leading",
   hapticFeedbackPreference: "full",
-  novelImmersiveReaderEnabled: false,
   imageSourceMode: "official",
   customImageBaseUrl: "",
   apiGatewayMode: "official",
@@ -708,7 +706,6 @@ function parseSettings(stored: Partial<AppSettings> & Record<string, unknown>): 
     quickActionButtonAction: enumOr(stored?.quickActionButtonAction, QUICK_ACTION_BUTTON_ACTION_VALUES, DEFAULT_SETTINGS.quickActionButtonAction),
     quickActionButtonPosition: enumOr(stored?.quickActionButtonPosition, QUICK_ACTION_BUTTON_POSITION_VALUES, DEFAULT_SETTINGS.quickActionButtonPosition),
     hapticFeedbackPreference: enumOr(stored?.hapticFeedbackPreference, HAPTIC_FEEDBACK_PREFERENCE_VALUES, DEFAULT_SETTINGS.hapticFeedbackPreference),
-    novelImmersiveReaderEnabled: stored?.novelImmersiveReaderEnabled === true,
     imageSourceMode: enumOr(stored?.imageSourceMode, IMAGE_SOURCE_MODE_VALUES, DEFAULT_SETTINGS.imageSourceMode),
     customImageBaseUrl: parseCustomBaseUrl(
       stored?.customImageBaseUrl,

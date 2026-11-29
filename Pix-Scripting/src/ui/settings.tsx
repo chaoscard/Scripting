@@ -697,17 +697,6 @@ export function SettingsView() {
               </Picker>
             </Group>
           ) : null}
-          <Toggle
-            value={settings.novelImmersiveReaderEnabled}
-            onChanged={(value) => update({ novelImmersiveReaderEnabled: value })}
-          >
-            <VStack alignment="leading" spacing={2}>
-              <Text font="body">小说沉浸式阅读器</Text>
-              <Text font="caption" foregroundStyle="secondaryLabel">
-                正文页纯净全屏阅读入口
-              </Text>
-            </VStack>
-          </Toggle>
           <Picker
             title="启动页面"
             value={settings.launchPage}
