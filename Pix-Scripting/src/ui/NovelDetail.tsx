@@ -1016,6 +1016,39 @@ export function NovelDetailView(props: { novelID: number }) {
     recordWorkSeriesAssociation(current.id, "novel", resolvedSeriesID, resolvedSeriesTitle, resolvedEpisodeNumber)
   }
 
+  // 「信息」组的数据源：行内显示 label：text，单行复制取 copy；
+  // 末尾的「复制全部信息」复用同一份数据，避免两处文案各自漂移。
+  // 页数与字数的单行复制沿用既有语义（连标签一起复制），与仅复制裸值的其他行不同。
+  const infoEntries: { label: string; text: string; copy: string }[] = [
+    { label: "作者", text: current.user.name, copy: current.user.name },
+    { label: "UID", text: String(current.user.id), copy: String(current.user.id) },
+    { label: "标题", text: current.title, copy: current.title },
+    { label: "NID", text: String(current.id), copy: String(current.id) },
+  ]
+  if (resolvedSeriesID) {
+    infoEntries.push({
+      label: "系列",
+      text: resolvedSeriesTitle || "未命名系列",
+      copy: resolvedSeriesTitle ?? "",
+    })
+    infoEntries.push({
+      label: "SID",
+      text: String(resolvedSeriesID),
+      copy: String(resolvedSeriesID),
+    })
+  }
+  if (current.page_count && current.page_count > 1) {
+    infoEntries.push({
+      label: "页数",
+      text: `${current.page_count}页`,
+      copy: `页数：${current.page_count}页`,
+    })
+  }
+  const textLength = current.text_length || text.length
+  if (textLength) {
+    infoEntries.push({ label: "字数", text: `${textLength}字`, copy: `字数：${textLength}字` })
+  }
+
   function renderQuickButton() {
     if (isAppleMusic || !quickActionEnabled || !current) return null
 
@@ -1449,46 +1482,22 @@ export function NovelDetailView(props: { novelID: number }) {
             />
             <Divider />
             <Menu title="信息" systemImage="info.circle">
-              <Button
-                title={`作者：${current.user.name}`}
-                action={() => Pasteboard.setString(current.user.name)}
-              />
-              <Button
-                title={`UID：${current.user.id}`}
-                action={() => Pasteboard.setString(String(current.user.id))}
-              />
-              <Button
-                title={`标题：${current.title}`}
-                action={() => Pasteboard.setString(current.title)}
-              />
-              <Button
-                title={`NID：${current.id}`}
-                action={() => Pasteboard.setString(String(current.id))}
-              />
-              {Boolean(resolvedSeriesID) && (
+              {infoEntries.map((entry) => (
                 <Button
-                  title={`系列：${resolvedSeriesTitle || "未命名系列"}`}
-                  action={() => Pasteboard.setString(resolvedSeriesTitle ?? "")}
+                  title={`${entry.label}：${entry.text}`}
+                  action={() => Pasteboard.setString(entry.copy)}
                 />
-              )}
-              {Boolean(resolvedSeriesID) && (
-                <Button
-                  title={`SID：${resolvedSeriesID}`}
-                  action={() => Pasteboard.setString(String(resolvedSeriesID))}
-                />
-              )}
-              {Boolean(current.page_count && current.page_count > 1) && (
-                <Button
-                  title={`页数：${current.page_count}页`}
-                  action={() => Pasteboard.setString(`页数：${current.page_count}页`)}
-                />
-              )}
-              {Boolean(current.text_length || text.length) && (
-                <Button
-                  title={`字数：${current.text_length || text.length}字`}
-                  action={() => Pasteboard.setString(`字数：${current.text_length || text.length}字`)}
-                />
-              )}
+              ))}
+              <Divider />
+              <Button
+                title="复制全部信息"
+                systemImage="doc.on.doc"
+                action={() =>
+                  Pasteboard.setString(
+                    infoEntries.map((entry) => `${entry.label}：${entry.text}`).join("\n")
+                  )
+                }
+              />
             </Menu>
           </Menu>,
           ...(isFullScreenPad && !isAppleMusic && !hasFreedSlot
