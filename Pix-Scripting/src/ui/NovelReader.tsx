@@ -164,16 +164,125 @@ function flushTextBuffer(state: NovelParserState): void {
   state.currentBufferChars = 0
 }
 
-function processLineIntoNovelItems(
-  rawLine: string,
+// ---- 行内标记扫描 ----
+// 对齐 pixiv 官方 pixiv-novel-parser（PEG.js）的 grammar：
+//   novel = (tag / text)*
+//   tag   = tagNewpage / tagChapter / tagPixivimage / tagJump ...
+// 标记之间没有先后约束，可以相邻（[newpage][chapter:…]），也可以嵌在正文中间
+// （甲[newpage]乙）。因此不再按「整行 / 行首」判定，改为逐字符扫描最近的一个标记。
+
+type NovelTagMatch =
+  | { kind: "newpage"; start: number; end: number }
+  | { kind: "chapter"; start: number; end: number; title: string }
+  | { kind: "jump"; start: number; end: number; page: number }
+  | { kind: "uploadedimage"; start: number; end: number; imageId: string }
+  | {
+      kind: "pixivimage"
+      start: number
+      end: number
+      illustId: number
+      page: number | undefined
+    }
+
+function isNovelOpenBracket(ch: string): boolean {
+  return ch === "[" || ch === "［"
+}
+
+function isNovelCloseBracket(ch: string): boolean {
+  return ch === "]" || ch === "］"
+}
+
+// 从标题起点找配对的结束括号，支持 [[rb:…]] 与 [b:…] 这类嵌套；找不到返回 -1。
+// 官方 grammar 里章标题是 `[chapter:` + inlineTokens + `]`，标题本身不允许裸括号，
+// 这里按括号配对取，能同时兼容 ruby 嵌套与「标题后紧跟正文」两种写法。
+function findChapterTitleEnd(line: string, from: number): number {
+  let depth = 0
+  for (let i = from; i < line.length; i++) {
+    const ch = line[i]
+    if (isNovelOpenBracket(ch)) {
+      depth += 1
+    } else if (isNovelCloseBracket(ch)) {
+      if (depth === 0) return i
+      depth -= 1
+    }
+  }
+  return -1
+}
+
+// 尝试以 start 处的 '[' 作为一个标记的起点
+function matchNovelTagAt(line: string, start: number): NovelTagMatch | null {
+  const rest = line.slice(start)
+
+  let m = rest.match(/^\[newpage\]/i)
+  if (m) {
+    return { kind: "newpage", start, end: start + m[0].length }
+  }
+
+  m = rest.match(/^(?:\[|［)chapter\s*[:：]/i)
+  if (m) {
+    const titleStart = start + m[0].length
+    const titleEnd = findChapterTitleEnd(line, titleStart)
+    if (titleEnd >= 0) {
+      const title = line.slice(titleStart, titleEnd).trim()
+      // 空标题不是合法章节标记（官方 grammar 要求标题至少有一个 inline token），按普通文本处理
+      if (title) {
+        return { kind: "chapter", start, end: titleEnd + 1, title }
+      }
+    }
+    return null
+  }
+
+  m = rest.match(/^\[jump\s*[:：]\s*(\d+)\s*\]/i)
+  if (m) {
+    return {
+      kind: "jump",
+      start,
+      end: start + m[0].length,
+      page: parseInt(m[1], 10),
+    }
+  }
+
+  m = rest.match(/^\[uploadedimage\s*[:：]\s*([^\s\]]+)\s*\]/i)
+  if (m) {
+    return {
+      kind: "uploadedimage",
+      start,
+      end: start + m[0].length,
+      imageId: m[1].trim(),
+    }
+  }
+
+  m = rest.match(/^\[pixivimage\s*[:：]\s*(\d+)(?:-(\d+))?\s*\]/i)
+  if (m) {
+    return {
+      kind: "pixivimage",
+      start,
+      end: start + m[0].length,
+      illustId: parseInt(m[1], 10),
+      page: m[2] ? parseInt(m[2], 10) : undefined,
+    }
+  }
+
+  return null
+}
+
+// 找 from 之后最先出现的标记
+function findNextNovelTag(line: string, from: number): NovelTagMatch | null {
+  for (let i = from; i < line.length; i++) {
+    if (!isNovelOpenBracket(line[i])) continue
+    const tag = matchNovelTagAt(line, i)
+    if (tag) return tag
+  }
+  return null
+}
+
+// 把已确认的标记写入 items（文字在此之前已 flush）
+function pushNovelTag(
+  tag: NovelTagMatch,
   state: NovelParserState,
   textEmbeddedImages?: Record<string, TextEmbeddedImage>
 ): void {
-  const trimmedLine = rawLine.trim()
-
-  // 1. [newpage]
-  if (/^\[newpage\]$/i.test(trimmedLine)) {
-    flushTextBuffer(state)
+  if (tag.kind === "newpage") {
     state.pageIndex += 1
     state.items.push({
       type: "newpage",
@@ -183,17 +292,10 @@ function processLineIntoNovelItems(
     return
   }
 
-  // 2. [chapter: xxx]
-  const chapterMatch = trimmedLine.match(/^(?:\[|［)chapter\s*[:：]\s*(.*)$/i)
-  if (chapterMatch) {
-    flushTextBuffer(state)
+  if (tag.kind === "chapter") {
     state.chapterIndex += 1
-    let rawContent = chapterMatch[1].trim()
-    if (rawContent.endsWith("]") || rawContent.endsWith("］")) {
-      rawContent = rawContent.slice(0, -1).trim()
-    }
     // 剥离章节名内部可能嵌套的 [b:...]、［b:...］、[[b:...]]
-    const cleanTitle = rawContent
+    const cleanTitle = tag.title
       .replace(
         /^(?:\[{1,2}|［{1,2})[bB]\s*[:：]\s*([\s\S]+?)(?:\]{1,2}|］{1,2})$/,
         "$1"
@@ -207,100 +309,68 @@ function processLineIntoNovelItems(
     return
   }
 
-  // 3. [jump: page]
-  const jumpMatch = trimmedLine.match(/^\[jump\s*[:：]\s*(\d+)\]$/i)
-  if (jumpMatch) {
-    flushTextBuffer(state)
-    const targetPage = parseInt(jumpMatch[1], 10)
+  if (tag.kind === "jump") {
     state.items.push({
       type: "jump",
-      id: `jump-${targetPage}-${state.items.length}`,
-      page: targetPage,
+      id: `jump-${tag.page}-${state.items.length}`,
+      page: tag.page,
     })
     return
   }
 
-  // 4. [uploadedimage: xxx]
-  const UP_IMG_INLINE = /\[uploadedimage\s*[:：]\s*([^\s\]]+)\s*\]/gi
-  if (UP_IMG_INLINE.test(rawLine)) {
-    UP_IMG_INLINE.lastIndex = 0
-    let cursor = 0
-    let match: RegExpExecArray | null
-    while ((match = UP_IMG_INLINE.exec(rawLine)) != null) {
-      const before = rawLine.slice(cursor, match.index)
-      if (before) {
-        state.currentBuffer.push(before)
-        state.currentBufferChars += before.length
-      }
-      cursor = UP_IMG_INLINE.lastIndex
-      flushTextBuffer(state)
-      const imageId = match[1].trim()
-      const info = textEmbeddedImages
-        ? textEmbeddedImages[imageId] ||
-          (textEmbeddedImages as any)[Number(imageId)] ||
-          Object.values(textEmbeddedImages).find(
-            (img: any) => img?.novelImageId === imageId || img?.id === imageId
-          )
-        : undefined
-      state.items.push({
-        type: "uploadedimage",
-        id: `up-${imageId}-${state.items.length}`,
-        imageId,
-        info,
-      })
-    }
-    if (cursor < rawLine.length) {
-      const remaining = rawLine.slice(cursor)
-      if (remaining) {
-        state.currentBuffer.push(remaining)
-        state.currentBufferChars += remaining.length + 1
-      }
-    }
-    if (state.currentBufferChars > 1500) {
-      flushTextBuffer(state)
-    }
+  if (tag.kind === "uploadedimage") {
+    const imageId = tag.imageId
+    const info = textEmbeddedImages
+      ? textEmbeddedImages[imageId] ||
+        (textEmbeddedImages as any)[Number(imageId)] ||
+        Object.values(textEmbeddedImages).find(
+          (img: any) => img?.novelImageId === imageId || img?.id === imageId
+        )
+      : undefined
+    state.items.push({
+      type: "uploadedimage",
+      id: `up-${imageId}-${state.items.length}`,
+      imageId,
+      info,
+    })
     return
   }
 
-  // 5. [pixivimage: xxx]
-  const PX_IMG_INLINE = /\[pixivimage\s*[:：]\s*(\d+)(?:-(\d+))?\s*\]/gi
-  if (PX_IMG_INLINE.test(rawLine)) {
-    PX_IMG_INLINE.lastIndex = 0
-    let cursor = 0
-    let match: RegExpExecArray | null
-    while ((match = PX_IMG_INLINE.exec(rawLine)) != null) {
-      const before = rawLine.slice(cursor, match.index)
-      if (before) {
-        state.currentBuffer.push(before)
-        state.currentBufferChars += before.length
-      }
-      cursor = PX_IMG_INLINE.lastIndex
-      flushTextBuffer(state)
-      const illustId = parseInt(match[1], 10)
-      const page = match[2] ? parseInt(match[2], 10) : undefined
-      state.items.push({
-        type: "pixivimage",
-        id: `px-${illustId}-${page || 0}-${state.items.length}`,
-        illustId,
-        page,
-      })
+  state.items.push({
+    type: "pixivimage",
+    id: `px-${tag.illustId}-${tag.page || 0}-${state.items.length}`,
+    illustId: tag.illustId,
+    page: tag.page,
+  })
+}
+
+function processLineIntoNovelItems(
+  rawLine: string,
+  state: NovelParserState,
+  textEmbeddedImages?: Record<string, TextEmbeddedImage>
+): void {
+  let cursor = 0
+
+  while (cursor < rawLine.length) {
+    const tag = findNextNovelTag(rawLine, cursor)
+    if (!tag) break
+
+    const before = rawLine.slice(cursor, tag.start)
+    if (before) {
+      state.currentBuffer.push(before)
+      state.currentBufferChars += before.length
     }
-    if (cursor < rawLine.length) {
-      const remaining = rawLine.slice(cursor)
-      if (remaining) {
-        state.currentBuffer.push(remaining)
-        state.currentBufferChars += remaining.length + 1
-      }
-    }
-    if (state.currentBufferChars > 1500) {
-      flushTextBuffer(state)
-    }
-    return
+    flushTextBuffer(state)
+    pushNovelTag(tag, state, textEmbeddedImages)
+    cursor = tag.end
   }
 
-  // 普通文本行：保留原始缩进和空格
-  state.currentBuffer.push(rawLine)
-  state.currentBufferChars += rawLine.length + 1
+  // 普通文本：保留原始缩进和空格
+  const remaining = rawLine.slice(cursor)
+  if (remaining) {
+    state.currentBuffer.push(remaining)
+    state.currentBufferChars += remaining.length + 1
+  }
 
   // 长段落自动分块，保持 0ms 滚动与精确定位
   if (state.currentBufferChars > 1500) {
