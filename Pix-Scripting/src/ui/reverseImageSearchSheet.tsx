@@ -430,8 +430,16 @@ function SauceNAOConfigView(props: {
   const [keys, setKeys] = useState(() => getSauceNaoApiKeys())
   const [newKeyInput, setNewKeyInput] = useState("")
   const [showNewKeyText, setShowNewKeyText] = useState(false)
-  const [showSavedKeysText, setShowSavedKeysText] = useState(false)
+  // 明文开关按行记录（键为密钥本身，仓库层保证不重复），只揭想看的那一条。
+  const [revealedKeys, setRevealedKeys] = useState<Record<string, boolean>>({})
   const quota = getSauceNaoQuotaStats()
+
+  const toggleKeyReveal = useCallback((targetKey: string) => {
+    try {
+      triggerHaptic("selection")
+    } catch {}
+    setRevealedKeys((prev) => ({ ...prev, [targetKey]: !prev[targetKey] }))
+  }, [])
 
   const handlePasteNewKey = useCallback(async () => {
     try {
@@ -519,6 +527,12 @@ function SauceNAOConfigView(props: {
 
     removeSauceNaoApiKey(targetKey)
     setKeys(getSauceNaoApiKeys())
+    // 明文状态跟着条目走，避免同一条被删后再加回来时仍处于明文。
+    setRevealedKeys((prev) => {
+      const next = { ...prev }
+      delete next[targetKey]
+      return next
+    })
     try {
       triggerHaptic("success")
     } catch {}
@@ -543,6 +557,7 @@ function SauceNAOConfigView(props: {
     clearSauceNaoApiKey()
     setKeys([])
     setNewKeyInput("")
+    setRevealedKeys({})
     try {
       triggerHaptic("success")
     } catch {}
@@ -589,48 +604,40 @@ function SauceNAOConfigView(props: {
       {keys.length > 0 ? (
         <Section
           header={
-            <HStack alignment="center" spacing={6}>
-              <Text>
-                {`已配置密钥 (${keys.length} 个 · 今日已用 ${quota.used}/${quota.total})`}
-              </Text>
-              <Spacer />
-              <Button
-                buttonStyle="plain"
-                action={() => setShowSavedKeysText(!showSavedKeysText)}
-              >
-                <HStack alignment="center" spacing={2}>
-                  <Image
-                    systemName={showSavedKeysText ? "eye.slash" : "eye"}
-                    font="caption"
-                    foregroundStyle="secondaryLabel"
-                  />
-                  <Text font="caption" foregroundStyle="secondaryLabel">
-                    {showSavedKeysText ? "隐藏明文" : "显示明文"}
-                  </Text>
-                </HStack>
-              </Button>
-            </HStack>
+            <Text>
+              {`已配置密钥 (${keys.length} 个 · 今日已用 ${quota.used}/${quota.total})`}
+            </Text>
           }
         >
           {keys.map((k, index) => {
-            const displayStr = showSavedKeysText
+            const revealed = Boolean(revealedKeys[k])
+            const displayStr = revealed
               ? k
               : k.length > 8
               ? `${k.slice(0, 4)}••••••••••••••••${k.slice(-4)}`
               : k
             return (
               <HStack key={`${k}-${index}`} alignment="center" spacing={10}>
-                <Image systemName="key.fill" font="subheadline" foregroundStyle="systemBlue" />
+                <Image systemName="key.fill" foregroundStyle="systemBlue" />
                 <Text font="subheadline" foregroundStyle="label">
                   {displayStr}
                 </Text>
                 <Spacer />
-                <Button
-                  buttonStyle="plain"
-                  action={() => void handleRemoveKey(k)}
-                >
-                  <Image systemName="trash" font="subheadline" foregroundStyle="systemRed" />
-                </Button>
+                {/* 与下方「添加新密钥」行同尺寸、同间距（10pt），两行的尾部图标垂直对齐。 */}
+                <HStack alignment="center" spacing={10}>
+                  <Button
+                    buttonStyle="plain"
+                    action={() => void handleRemoveKey(k)}
+                  >
+                    <Image systemName="trash" foregroundStyle="systemRed" />
+                  </Button>
+                  <Button buttonStyle="plain" action={() => toggleKeyReveal(k)}>
+                    <Image
+                      systemName={revealed ? "eye.slash" : "eye"}
+                      foregroundStyle="secondaryLabel"
+                    />
+                  </Button>
+                </HStack>
               </HStack>
             )
           })}
