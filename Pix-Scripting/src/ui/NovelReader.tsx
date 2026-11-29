@@ -1435,28 +1435,7 @@ ${themeCssVars}
         }
       }, 120);
     });
-    // ---- 浮动控件显隐：滚动时隐藏、停下后显示；轻点正文切换（与沉浸阅读器同口径）----
-    var chromeScrollTimer = null;
-    var chromeScrolling = false;
-    function postChromeScrollState(scrolling) {
-      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onScrollState) {
-        window.webkit.messageHandlers.onScrollState.postMessage({ scrolling: scrolling });
-      }
-    }
-    function notifyChromeScrolling() {
-      if (isRestoringOrResizing) return;
-      if (!chromeScrolling) {
-        chromeScrolling = true;
-        postChromeScrollState(true);
-      }
-      if (chromeScrollTimer) clearTimeout(chromeScrollTimer);
-      chromeScrollTimer = setTimeout(function() {
-        chromeScrolling = false;
-        postChromeScrollState(false);
-      }, 1400);
-    }
-    window.addEventListener("scroll", notifyChromeScrolling, { passive: true });
-    if (vContainer) vContainer.addEventListener("scroll", notifyChromeScrolling, { passive: true });
+    // ---- 浮动控件显隐：仅轻点正文切换（滚动不参与，避免阅读时闪烁）----
     document.addEventListener("click", function(e) {
       var selection = window.getSelection();
       if (selection && selection.toString().trim().length > 0) return;
@@ -1497,7 +1476,6 @@ function NovelVerticalReaderView(props: {
   onProgressChange?: (page: number, chunkId?: string) => void
   onJumpToPage?: (page: number) => void
   onToggleChrome?: () => void
-  onScrollStateChange?: (scrolling: boolean) => void
 }) {
   const {
     novelId,
@@ -1512,7 +1490,6 @@ function NovelVerticalReaderView(props: {
     onProgressChange,
     onJumpToPage,
     onToggleChrome,
-    onScrollStateChange,
   } = props
 
   const { height: screenHeight, isiPad, isLandscape } = useLayoutMetrics()
@@ -1558,8 +1535,6 @@ function NovelVerticalReaderView(props: {
   onJumpToPageRef.current = onJumpToPage
   const onToggleChromeRef = useRef(onToggleChrome)
   onToggleChromeRef.current = onToggleChrome
-  const onScrollStateChangeRef = useRef(onScrollStateChange)
-  onScrollStateChangeRef.current = onScrollStateChange
   const novelIdRef = useRef(novelId)
   novelIdRef.current = novelId
   const currentChunkIdRef = useRef<string | null>(targetChunkId ?? null)
@@ -1697,10 +1672,6 @@ function NovelVerticalReaderView(props: {
 
     void ctrl.addScriptMessageHandler("toggleControls", () => {
       onToggleChromeRef.current?.()
-    }).catch(() => {})
-
-    void ctrl.addScriptMessageHandler("onScrollState", (data: any) => {
-      onScrollStateChangeRef.current?.(Boolean(data?.scrolling))
     }).catch(() => {})
 
   }, [])
@@ -1888,7 +1859,6 @@ export function NovelReaderView(props: {
   onJumpToPage?: (page: number) => void
   jumpTarget?: { id: string; nonce: number } | null
   onToggleChrome?: () => void
-  onScrollStateChange?: (scrolling: boolean) => void
   onReady?: (totalPages: number, chapters: NovelChapterEntry[]) => void
   onProgressChange?: (page: number, chunkId?: string) => void
   onChunkVisible?: (chunkId: string) => void
@@ -1908,7 +1878,6 @@ export function NovelReaderView(props: {
     onChunkVisible,
     jumpTarget,
     onToggleChrome,
-    onScrollStateChange,
   } = props
 
   const [settings, setSettings] = useState<NovelReaderSettings>(() =>
@@ -1992,7 +1961,6 @@ export function NovelReaderView(props: {
         }}
         onJumpToPage={onJumpToPage}
         onToggleChrome={onToggleChrome}
-        onScrollStateChange={onScrollStateChange}
       />
     )
   }

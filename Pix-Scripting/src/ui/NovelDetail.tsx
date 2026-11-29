@@ -249,6 +249,10 @@ export function NovelDetailView(props: { novelID: number }) {
   const [quickActionPos, setQuickActionPos] = useState(
     () => loadSettings().quickActionButtonPosition
   )
+  // 沉浸阅读入口开关（仅在「调试高级」里暴露，默认关）
+  const [immersiveReaderEnabled, setImmersiveReaderEnabled] = useState(
+    () => loadSettings().novelImmersiveReaderEnabled
+  )
   const [pageLayout, setPageLayout] = useState(() => loadSettings().pageLayout)
   const isAppleMusic = pageLayout === "appleMusic"
 
@@ -661,6 +665,7 @@ export function NovelDetailView(props: { novelID: number }) {
       setQuickActionEnabled(settings.quickActionButtonEnabled)
       setQuickActionType(settings.quickActionButtonAction)
       setQuickActionPos(settings.quickActionButtonPosition)
+      setImmersiveReaderEnabled(settings.novelImmersiveReaderEnabled)
       setPageLayout(settings.pageLayout)
       const current = novelRef.current
       if (current) {
@@ -1309,10 +1314,6 @@ export function NovelDetailView(props: { novelID: number }) {
               isDisappearedRef.current = true
               flushNovelProgress()
             }}
-            onScrollPhaseChange={(oldPhase, newPhase) => {
-              // 与沉浸阅读器同口径：滚动开始淡出浮动控件，停下立即恢复
-              setChromeVisible(newPhase === "idle")
-            }}
             onScrollTargetVisibilityChange={{
               idType: "string",
               threshold: 0.15,
@@ -1474,8 +1475,8 @@ export function NovelDetailView(props: { novelID: number }) {
                           : []),
                       ]),
                   <Menu label={<Image systemName="ellipsis.circle" />}>
-                    {/* 沉浸阅读唯一入口：iPad 分栏下的「更多」菜单（单栏 / iPhone 不再提供） */}
-                    {isSplitViewActive ? (
+                    {/* 沉浸阅读入口：「调试高级」开关打开 或 iPad 分栏兜底时出现在「更多」菜单 */}
+                    {immersiveReaderEnabled || isSplitViewActive ? (
                       <Button
                         title="沉浸阅读"
                         systemImage="arrow.up.left.and.arrow.down.right"
@@ -1483,7 +1484,7 @@ export function NovelDetailView(props: { novelID: number }) {
                         action={() => setShowImmersiveReader(true)}
                       />
                     ) : null}
-                    {isSplitViewActive ? <Divider /> : null}
+                    {immersiveReaderEnabled || isSplitViewActive ? <Divider /> : null}
                     {!isAppleMusic && isFullScreenPad && !hasFreedSlot ? (
                       <Button
                         title="主页"
@@ -1766,7 +1767,6 @@ export function NovelDetailView(props: { novelID: number }) {
             currentPage={currentPage}
             jumpTarget={jumpTarget}
             onToggleChrome={() => setChromeVisible((prev) => !prev)}
-            onScrollStateChange={(scrolling) => setChromeVisible(!scrolling)}
             textEmbeddedImages={textEmbeddedImages}
             ambientEnabled={ambientEnabled}
             ambientPalette={ambientPalette}
@@ -1949,7 +1949,8 @@ export function NovelDetailView(props: { novelID: number }) {
               }}
             />
           ),
-          isPresented: isSplitViewActive && showImmersiveReader && Boolean(text),
+          isPresented:
+            (immersiveReaderEnabled || isSplitViewActive) && showImmersiveReader && Boolean(text),
           onChanged: setShowImmersiveReader,
         }}
       />

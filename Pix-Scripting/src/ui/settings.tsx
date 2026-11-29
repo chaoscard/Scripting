@@ -120,6 +120,11 @@ const DEFAULT_EXPANDED_STATE: SectionExpandedState = {
   debug: false,
 }
 
+// 「调试高级」里 AdvancedNumberRow 的条数（不含 Toggle）。
+// 折叠摘要是手写的，增删滑块时必须同步这两个常量，否则又会对不上。
+const DEBUG_PARAM_BASE_COUNT = 16
+const DEBUG_GEMINI_PARAM_COUNT = 10
+
 const WIDGET_OPTIONS = [
   ["ranking_day", "日榜"],
   ["ranking_week", "周榜"],
@@ -1981,12 +1986,25 @@ export function SettingsView() {
                 <Spacer />
                 {!expanded.debug ? (
                   <Text font="footnote" foregroundStyle="tertiaryLabel">
-                    {settings.geminiCustomParamsEnabled ? "24 项参数 (含Gemini)" : "14 项参数"}
+                    {settings.geminiCustomParamsEnabled
+                      ? `${DEBUG_PARAM_BASE_COUNT + DEBUG_GEMINI_PARAM_COUNT} 项参数 (含Gemini)`
+                      : `${DEBUG_PARAM_BASE_COUNT} 项参数`}
                   </Text>
                 ) : null}
               </HStack>
             }
           >
+            <Toggle
+              value={settings.novelImmersiveReaderEnabled}
+              onChanged={(val) => update({ novelImmersiveReaderEnabled: val })}
+            >
+              <VStack alignment="leading" spacing={2}>
+                <Text font="body">小说沉浸阅读入口</Text>
+                <Text font="caption" foregroundStyle="secondaryLabel">
+                  正文页纯净全屏阅读入口
+                </Text>
+              </VStack>
+            </Toggle>
             <Toggle
               value={settings.mockFreeUser}
               onChanged={(val) => update({ mockFreeUser: val })}

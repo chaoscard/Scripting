@@ -8,7 +8,6 @@ import {
   Image,
   Menu,
   NavigationStack,
-  Picker,
   ProgressView,
   Rectangle,
   ScrollView,
@@ -2123,11 +2122,6 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
       }
     }).catch(() => {})
 
-    void ctrl.addScriptMessageHandler("onScrollState", (data: any) => {
-      const scrolling = Boolean(data?.scrolling)
-      setControlsVisible(!scrolling)
-    }).catch(() => {})
-
     void ctrl.addScriptMessageHandler("toggleControls", () => {
       setControlsVisible((prev) => !prev)
     }).catch(() => {})
@@ -2392,43 +2386,6 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
 
           <Spacer />
 
-          {/* 右上角：目录（章节优先，无章节的多页小说按页兜底） */}
-          {tocItems.length > 0 ? (
-            <Menu
-              label={
-                <ZStack
-                  alignment="center"
-                  frame={{ width: 44, height: 44 }}
-                  glassEffect={appInteractiveGlass("circle")}
-                  contentShape="circle"
-                  shadow={shadowFloat}
-                >
-                  <Image
-                    systemName="list.bullet"
-                    font="body"
-                    fontWeight="medium"
-                    foregroundStyle="label"
-                  />
-                </ZStack>
-              }
-            >
-              {tocMenuItems.map((item) => (
-                <Button
-                  key={item.id}
-                  title={item.label}
-                  action={() =>
-                    handleTOCJump(
-                      item.id,
-                      item.id.startsWith("page-")
-                        ? parseInt(item.id.slice(5), 10)
-                        : undefined
-                    )
-                  }
-                />
-              ))}
-            </Menu>
-          ) : null}
-
           {/* 右上角：版式设置按钮 */}
           <Button
             buttonStyle="plain"
@@ -2456,131 +2413,78 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
       </VStack>
 
 
-      {/* 3. 悬浮底栏：页数指示器（多页小说时渲染，带自动轻柔淡出） */}
-      {totalPages > 1 ? (
-        <VStack frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "bottom" }}>
-          <VStack
-            padding={{ horizontal: horizontalInset, bottom: bottomInset }}
-            frame={{ maxWidth: "infinity" }}
-            opacity={controlsVisible ? 1 : 0}
-            animation={{ animation: Animation.smooth({ duration: 0.25 }), value: controlsVisible }}
-          >
-            <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-              {/* 左侧：上一页 */}
-              <HStack alignment="center" frame={{ width: 80, alignment: "leading" }}>
-                {currentPage > 1 ? (
-                  <Button
-                    buttonStyle="plain"
-                    action={() => handlePageChange(currentPage - 1)}
-                  >
-                    <ZStack
-                      alignment="center"
-                      frame={{ width: 38, height: 38 }}
-                      glassEffect={appInteractiveGlass("circle")}
-                      contentShape="circle"
-                      shadow={shadowFloat}
-                    >
-                      <Image
-                        systemName="chevron.left"
-                        font="subheadline"
-                        fontWeight="semibold"
-                        foregroundStyle="systemBlue"
-                      />
-                    </ZStack>
-                  </Button>
-                ) : null}
-              </HStack>
-
-              <Spacer />
-
-              {/* 中间：页码毛玻璃胶囊与跳页 Menu Picker */}
-              <Menu
-                menuStyle="borderlessButton"
-                label={
-                  <HStack
-                    spacing={6}
-                    alignment="center"
-                    padding={{ horizontal: 16, vertical: 8 }}
-                    glassEffect={appInteractiveGlass("capsule")}
-                    contentShape="capsule"
-                    shadow={shadowFloat}
-                  >
-                    <Text font="body" foregroundStyle="label">
-                      {currentPage} / {totalPages}
-                    </Text>
-                    <Image
-                      systemName="chevron.up.chevron.down"
-                      font="caption"
-                      foregroundStyle="secondaryLabel"
-                    />
-                  </HStack>
-                }
+      {/* 3. 底部悬浮双球：左下书签、右下目录（仅轻点切换显隐） */}
+      <VStack frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "bottom" }}>
+        <HStack
+          alignment="center"
+          frame={{ maxWidth: "infinity" }}
+          padding={{ horizontal: horizontalInset, bottom: bottomInset }}
+          opacity={controlsVisible ? 1 : 0}
+          animation={{ animation: Animation.smooth({ duration: 0.25 }), value: controlsVisible }}
+          allowsHitTesting={controlsVisible}
+        >
+          {onToggleMarker ? (
+            <Button buttonStyle="plain" action={() => void handleToggleMarker()}>
+              <ZStack
+                alignment="center"
+                frame={{ width: 46, height: 46 }}
+                glassEffect={appInteractiveGlass("circle")}
+                contentShape="circle"
+                shadow={shadowFloat}
               >
-                <Picker
-                  title=""
-                  value={currentPage}
-                  onChanged={(val: number) => handlePageChange(Number(val))}
+                <Image
+                  systemName={markerPage === currentPage ? "book.pages.fill" : "book.pages"}
+                  font="headline"
+                  fontWeight="semibold"
+                  foregroundStyle={markerPage === currentPage ? "systemBlue" : "label"}
+                />
+              </ZStack>
+            </Button>
+          ) : (
+            <VStack frame={{ width: 46, height: 46 }} />
+          )}
+
+          <Spacer />
+
+          {tocItems.length > 0 ? (
+            <Menu
+              label={
+                <ZStack
+                  alignment="center"
+                  frame={{ width: 46, height: 46 }}
+                  glassEffect={appInteractiveGlass("circle")}
+                  contentShape="circle"
+                  shadow={shadowFloat}
                 >
-                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
-                    <Text key={p} tag={p}>
-                      {`第 ${p} 页${p === markerPage ? "（书签）" : ""}`}
-                    </Text>
-                  ))}
-                </Picker>
-              </Menu>
-
-              <Spacer />
-
-              {/* 右侧：书签打标与下一页 */}
-              <HStack spacing={8} alignment="center" frame={{ width: 80, alignment: "trailing" }}>
-                {onToggleMarker ? (
-                  <Button
-                    buttonStyle="plain"
-                    action={() => void handleToggleMarker()}
-                  >
-                    <ZStack
-                      alignment="center"
-                      frame={{ width: 38, height: 38 }}
-                      glassEffect={appInteractiveGlass("circle")}
-                      contentShape="circle"
-                      shadow={shadowFloat}
-                    >
-                      <Image
-                        systemName={markerPage === currentPage ? "book.pages.fill" : "book.pages"}
-                        font="subheadline"
-                        fontWeight="semibold"
-                        foregroundStyle={markerPage === currentPage ? "systemBlue" : "secondaryLabel"}
-                      />
-                    </ZStack>
-                  </Button>
-                ) : null}
-
-                {currentPage < totalPages ? (
-                  <Button
-                    buttonStyle="plain"
-                    action={() => handlePageChange(currentPage + 1)}
-                  >
-                    <ZStack
-                      alignment="center"
-                      frame={{ width: 38, height: 38 }}
-                      glassEffect={appInteractiveGlass("circle")}
-                      contentShape="circle"
-                      shadow={shadowFloat}
-                    >
-                      <Image
-                        systemName="chevron.right"
-                        font="subheadline"
-                        fontWeight="semibold"
-                        foregroundStyle="systemBlue"
-                      />
-                    </ZStack>
-                  </Button>
-                ) : null}
-              </HStack>
-            </HStack>
-          </VStack>
-        </VStack>
-      ) : null}
+                  <Image
+                    systemName="list.bullet"
+                    font="headline"
+                    fontWeight="semibold"
+                    foregroundStyle="label"
+                  />
+                </ZStack>
+              }
+            >
+              {tocMenuItems.map((item) => (
+                <Button
+                  key={item.id}
+                  title={item.label}
+                  action={() =>
+                    handleTOCJump(
+                      item.id,
+                      item.id.startsWith("page-")
+                        ? parseInt(item.id.slice(5), 10)
+                        : undefined
+                    )
+                  }
+                />
+              ))}
+            </Menu>
+          ) : (
+            <VStack frame={{ width: 46, height: 46 }} />
+          )}
+        </HStack>
+      </VStack>
 
       {/* 4. 章节切换中精致毛玻璃胶囊提示 */}
       {switchingEpisode || switchHint ? (
