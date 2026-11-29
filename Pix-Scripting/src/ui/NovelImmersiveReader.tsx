@@ -2446,7 +2446,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
                   value={currentPage}
                   onChanged={(val: number) => handlePageChange(Number(val))}
                 >
-                  {Array.from({ length: totalPages }, (_, i) => totalPages - i).map((p) => (
+                  {Array.from({ length: totalPages }, (_, i) => i + 1).map((p) => (
                     <Text key={p} tag={p}>
                       {`第 ${p} 页${p === markerPage ? "（书签）" : ""}`}
                     </Text>
