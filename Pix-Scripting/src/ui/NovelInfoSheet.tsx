@@ -38,12 +38,14 @@ import {
 } from "./DualRouteContext"
 import {
   currentBatchSize,
-  useEffectiveIsDark,
   useLatest,
   usePagedList,
   waitForNovelLoadingFeedback,
 } from "./Hooks"
-import { renderAmbientBackground } from "./ambient"
+import {
+  useExperimentalAmbientPalette,
+  useLastActiveAmbientImageUrl,
+} from "./ambient"
 import { nextNovels, relatedNovels, userNovels } from "../api/pixiv"
 import { session } from "../api/session"
 import { triggerHaptic } from "../platform/haptics"
@@ -54,13 +56,7 @@ import {
   onPixivRouteRequested,
   renderDestination,
 } from "../store/routeNavigation"
-import {
-  loadSettings,
-  onSettingsChanged,
-  type AmbientAlgorithm,
-  type AmbientIntensity,
-} from "../store/settings"
-import type { IllustAmbientPalette } from "../image/colorExtractor"
+import { loadSettings, onSettingsChanged } from "../store/settings"
 import type { PixivNovel, PixivNovelDetail, PixivUser, PixivUserPreview } from "../types"
 
 export interface NovelInfoSheetProps {
@@ -69,10 +65,8 @@ export interface NovelInfoSheetProps {
   textLength: number
   seriesID: number | null
   seriesTitle: string | null
-  ambientEnabled: boolean
-  ambientPalette: IllustAmbientPalette | null
-  ambientAlgorithm: AmbientAlgorithm
-  ambientIntensity: AmbientIntensity
+  /** 当前小说的环境光取色图（与正文页同一个：large → medium → 系列封面） */
+  coverUrl: string | null
   /** 正文引擎就绪后才放行相关作品请求，避免与正文抢网络 */
   readerReady: boolean
   onClose: () => void
@@ -91,8 +85,11 @@ export interface NovelInfoSheetProps {
  * · sheetTopBar() → 顶栏过渡（clear + hidden + 用户设置的滚动边缘效果）；
  * · 顶栏「关闭」按钮 + principal 标题，拖拽手柄可见。
  *
- * 环境光：正文页那套调色板在这里再渲染一次，但 active=false —— Gemini 系会自动
- * 停掉换色定时器，只留一帧静态底，既保证观感连续，又不和正文页抢动画开销。
+ * 环境光：与「我的足迹 / 浏览历史分析」面板走完全同一条链路——
+ * 同一个 useExperimentalAmbientPalette(coverUrl, true)，同一套取色 / 算法 / 浓度设置，
+ * 同一个渲染入口，连动画也不冻结（active 保持 true），保证两块 sheet 观感一致。
+ * （2026-12-02 修：此前这里用正文页那套 renderAmbientBackground + active=false 重画，
+ * 浓度与动画都与足迹看板对不上。）
  *
  * 导航：与评论区一致——**不在 sheet 内压栈**。面板内所有 AppNavigationLink 被强制走
  * 编程式全局路由（新页面压在下面的栈上），同时订阅 onPixivRouteRequested，路由一发出
@@ -104,10 +101,7 @@ export function NovelInfoSheet(props: NovelInfoSheetProps) {
     textLength,
     seriesID,
     seriesTitle,
-    ambientEnabled,
-    ambientPalette,
-    ambientAlgorithm,
-    ambientIntensity,
+    coverUrl,
     readerReady,
     onClose,
     onOpenComments,
@@ -115,38 +109,11 @@ export function NovelInfoSheet(props: NovelInfoSheetProps) {
     onNavigateAway,
   } = props
 
-  const isDark = useEffectiveIsDark()
-  const ambientNode = useMemo(
-    () =>
-      ambientEnabled && ambientPalette
-        ? renderAmbientBackground({
-            ambientPalette,
-            ambientAlgorithm,
-            isDark,
-            ambientIntensity,
-            active: false,
-          })
-        : undefined,
-    [ambientEnabled, ambientPalette, ambientAlgorithm, isDark, ambientIntensity]
-  )
-
-  // 导航栏下方那一段由 sheet 的 presentationBackground 承担，取环境光最靠上的颜色，
-  // 与内容层渐变首色相同，避免顶栏和内容之间出现一条色差。
-  const ambientTopColor = useMemo(() => {
-    if (!ambientEnabled || !ambientPalette) return undefined
-    if (
-      ambientAlgorithm === "transcend" ||
-      ambientAlgorithm === "ultimate" ||
-      ambientAlgorithm === "geminiA" ||
-      ambientAlgorithm === "geminiB"
-    ) {
-      return ambientPalette.ultimateLeadingColor ?? ambientPalette.topColor
-    }
-    if (ambientAlgorithm === "explore") {
-      return ambientPalette.exploreTopColor ?? ambientPalette.topColor
-    }
-    return ambientPalette.topColor
-  }, [ambientEnabled, ambientPalette, ambientAlgorithm])
+  // 环境光：与足迹看板同一套写法——取当前小说封面（没拿到就用最近一次生效的封面垫底），
+  // active 保持 true，取色 / 算法 / 浓度全部交给设置与 hook，这边不再自己拼参数。
+  const lastActiveUrl = useLastActiveAmbientImageUrl()
+  const ambientUrl = coverUrl || lastActiveUrl
+  const { ambientBackground } = useExperimentalAmbientPalette(ambientUrl, true)
 
   // sheet 内的 AppNavigationLink 一律改走「全局路由」：分栏开关置假、强制编程式压栈，
   // 目标页压在下面的导航栈上（iPad 分栏仍由全局分发器决定去右栏还是左栏）。
@@ -175,36 +142,42 @@ export function NovelInfoSheet(props: NovelInfoSheetProps) {
       <ZStack
         alignment="top"
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-        presentationBackground={ambientTopColor ?? "systemBackground"}
+        {...sheetTopBar()}
+        navigationTitle="作品信息"
+        navigationBarTitleDisplayMode="inline"
+        toolbar={{
+          topBarLeading: (
+            <Button
+              title="关闭"
+              systemImage="xmark"
+              action={() => {
+                triggerHaptic("light")
+                onClose()
+              }}
+            />
+          ),
+          principal: (
+            <Text font="headline" fontWeight="bold">
+              作品信息
+            </Text>
+          ),
+        }}
       >
-        {ambientNode ? (
-          ambientNode
+        {/* 与「我的足迹」逐字一致：返回元素就直铺，返回颜色就铺满整屏 */}
+        {typeof ambientBackground === "object" && ambientBackground !== null ? (
+          ambientBackground
         ) : (
-          <Rectangle fill="systemBackground" ignoresSafeArea={true} />
+          <Rectangle fill={ambientBackground ?? "clear"} ignoresSafeArea={true} />
         )}
 
         <VStack
           alignment="leading"
           spacing={0}
           frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-          {...sheetTopBar()}
-          navigationTitle="作品信息"
-          navigationBarTitleDisplayMode="inline"
-          toolbar={{
-            topBarLeading: (
-              <Button title="关闭" systemImage="xmark" action={onClose} />
-            ),
-            principal: (
-              <Text font="headline" fontWeight="bold">
-                作品信息
-              </Text>
-            ),
-          }}
         >
           <ScrollView
             frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
             presentationContentInteraction="scrolls"
-            scrollIndicator={{ visibility: "visible", axes: "vertical" }}
           >
             {/* 结构与 1.8.28 完全对齐：标题 / 统计 / 系列 / 简介 / 标签同属 header 区块 */}
             <VStack alignment="leading" spacing={12} frame={{ maxWidth: "infinity" }}>

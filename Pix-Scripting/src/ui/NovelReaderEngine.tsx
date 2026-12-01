@@ -30,6 +30,7 @@ import { session } from "../api/session"
 import { illustrationDetail } from "../api/pixiv"
 import { requestPixivRoute } from "../store/routeNavigation"
 import { presentExternalURL, routeForDescriptionLink } from "./components"
+import { appCustomTintHex } from "./components/glass"
 import { recordNovelProgress } from "../store/novelProgress"
 import { useSeriesEpisodeNav } from "./SeriesEpisodePager"
 import {
@@ -461,6 +462,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
         bottomPadding && bottomPadding > 0
           ? `.immersive-content-wrapper { padding-bottom: ${bottomPadding}px; }`
           : undefined,
+      seriesNavTint: appCustomTintHex(),
     })
 
     void (async () => {

@@ -23,7 +23,7 @@ import {
   WebView,
   ZStack,
 } from "scripting"
-import { appGlass, appInteractiveGlass, appCustomTint } from "./components/glass"
+import { appGlass, appInteractiveGlass, appCustomTint, appCustomTintHex } from "./components/glass"
 import { WEB_GLASS_SHADOW, shadowFloat } from "./components/shadow"
 import { PrivacyShield } from "./components/PrivacyShield"
 import { DynamicIslandBrandCapsule } from "./components/DynamicIslandBrandCapsule"
@@ -96,11 +96,17 @@ export interface NovelImmersiveReaderViewProps {
   onNavigateSeries?: (seriesId: number) => void
 }
 
-let cachedBooksIconDataUrl: string | null = null
-let cachedLeftIconDataUrl: string | null = null
-let cachedRightIconDataUrl: string | null = null
-let cachedUpIconDataUrl: string | null = null
-let cachedDownIconDataUrl: string | null = null
+/** 系统符号 → PNG data URL 缓存；键里带色调，避免自定义色调切换后拿到旧图 */
+const symbolDataUrlCache = new Map<string, string>()
+
+function getSymbolDataUrl(name: string, tint: string): string {
+  const key = `${name}|${tint}`
+  const cached = symbolDataUrlCache.get(key)
+  if (cached !== undefined) return cached
+  const url = getSystemSymbolDataUrl(name, tint as Color) || ""
+  symbolDataUrlCache.set(key, url)
+  return url
+}
 
 function getSystemSymbolDataUrl(name: string, tintColor: Color = "systemBlue"): string | null {
   try {
@@ -114,39 +120,24 @@ function getSystemSymbolDataUrl(name: string, tintColor: Color = "systemBlue"): 
   return null
 }
 
-function getBooksSymbolDataUrl(): string {
-  if (!cachedBooksIconDataUrl) {
-    cachedBooksIconDataUrl = getSystemSymbolDataUrl("books.vertical", "systemBlue") || ""
-  }
-  return cachedBooksIconDataUrl
+function getBooksSymbolDataUrl(tint: string): string {
+  return getSymbolDataUrl("books.vertical", tint)
 }
 
-function getLeftSymbolDataUrl(): string {
-  if (!cachedLeftIconDataUrl) {
-    cachedLeftIconDataUrl = getSystemSymbolDataUrl("chevron.left", "systemBlue") || ""
-  }
-  return cachedLeftIconDataUrl
+function getLeftSymbolDataUrl(tint: string): string {
+  return getSymbolDataUrl("chevron.left", tint)
 }
 
-function getRightSymbolDataUrl(): string {
-  if (!cachedRightIconDataUrl) {
-    cachedRightIconDataUrl = getSystemSymbolDataUrl("chevron.right", "systemBlue") || ""
-  }
-  return cachedRightIconDataUrl
+function getRightSymbolDataUrl(tint: string): string {
+  return getSymbolDataUrl("chevron.right", tint)
 }
 
-function getUpSymbolDataUrl(): string {
-  if (!cachedUpIconDataUrl) {
-    cachedUpIconDataUrl = getSystemSymbolDataUrl("chevron.up", "systemBlue") || ""
-  }
-  return cachedUpIconDataUrl
+function getUpSymbolDataUrl(tint: string): string {
+  return getSymbolDataUrl("chevron.up", tint)
 }
 
-function getDownSymbolDataUrl(): string {
-  if (!cachedDownIconDataUrl) {
-    cachedDownIconDataUrl = getSystemSymbolDataUrl("chevron.down", "systemBlue") || ""
-  }
-  return cachedDownIconDataUrl
+function getDownSymbolDataUrl(tint: string): string {
+  return getSymbolDataUrl("chevron.down", tint)
 }
 
 function getLocalImageDataUrl(filePath: string): string | null {
@@ -281,6 +272,8 @@ interface BuildHtmlOptions {
   extraCss?: string
   /** 追加到文档脚本末尾的 JS（详情页的 data-* 事件委托） */
   extraJs?: string
+  /** 章节翻页器（文末页脚）的色调；未设置时跟随正文强调色 */
+  seriesNavTint?: string
 }
 
 /**
@@ -303,8 +296,11 @@ export function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string 
     renderInline,
     extraCss,
     extraJs,
+    seriesNavTint,
   } = options
   const ambientBgCss = propBgCss || "transparent"
+  const seriesNavTintCss = seriesNavTint || "var(--accent-color)"
+  const seriesNavIconTint = seriesNavTint || "systemBlue"
   const inlineRenderer = renderInline ?? formatPixivRubyToHtml
 
   const fontFamily = resolveFontFamily(settings)
@@ -413,9 +409,9 @@ export function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string 
     const hasPrev = Boolean(seriesNav.hasPrev && seriesNav.prevID)
     const hasNext = Boolean(seriesNav.hasNext && seriesNav.nextID)
 
-    const booksIconUrl = getBooksSymbolDataUrl()
-    const leftIconUrl = getLeftSymbolDataUrl()
-    const rightIconUrl = getRightSymbolDataUrl()
+    const booksIconUrl = getBooksSymbolDataUrl(seriesNavIconTint)
+    const leftIconUrl = getLeftSymbolDataUrl(seriesNavIconTint)
+    const rightIconUrl = getRightSymbolDataUrl(seriesNavIconTint)
 
     footerHtml = `
       <div class="novel-footer-container">
@@ -738,6 +734,13 @@ ${THEME_CSS_VARS}
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+  /* 文末章节翻页器：跟随自定义色调（未开启时回退到正文强调色） */
+  .series-nav-circle,
+  .series-nav-center,
+  .series-nav-circle-vertical,
+  .series-nav-center-vertical {
+    color: ${seriesNavTintCss};
+  }
 ${extraCss ?? ""}
 </style>
 </head>
@@ -1033,8 +1036,11 @@ export function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
     renderInline,
     extraCss,
     extraJs,
+    seriesNavTint,
   } = options
   const ambientBgCss = propBgCss || "transparent"
+  const seriesNavTintCss = seriesNavTint || "var(--accent-color)"
+  const seriesNavIconTint = seriesNavTint || "systemBlue"
   const inlineRenderer = renderInline ?? formatPixivRubyToHtml
 
   const fontFamily = resolveFontFamily(settings)
@@ -1143,9 +1149,9 @@ export function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
     const hasPrev = Boolean(seriesNav.hasPrev && seriesNav.prevID)
     const hasNext = Boolean(seriesNav.hasNext && seriesNav.nextID)
 
-    const booksIconUrl = getBooksSymbolDataUrl()
-    const upIconUrl = getUpSymbolDataUrl()
-    const downIconUrl = getDownSymbolDataUrl()
+    const booksIconUrl = getBooksSymbolDataUrl(seriesNavIconTint)
+    const upIconUrl = getUpSymbolDataUrl(seriesNavIconTint)
+    const downIconUrl = getDownSymbolDataUrl(seriesNavIconTint)
 
     footerHtml = `
       <div class="novel-footer-vertical">
@@ -1518,6 +1524,13 @@ ${THEME_CSS_VARS}
   .series-nav-circle-vertical .nav-arrow-symbol {
     width: 19px;
     height: 19px;
+  }
+  /* 文末章节翻页器：跟随自定义色调（未开启时回退到正文强调色） */
+  .series-nav-circle,
+  .series-nav-center,
+  .series-nav-circle-vertical,
+  .series-nav-center-vertical {
+    color: ${seriesNavTintCss};
   }
 ${extraCss ?? ""}
 </style>
@@ -2224,6 +2237,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
       imageCache: imageCacheRef.current,
       ambientActive,
       ambientBgCss,
+      seriesNavTint: appCustomTintHex(),
     })
 
     void (async () => {

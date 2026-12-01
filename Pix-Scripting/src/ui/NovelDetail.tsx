@@ -272,12 +272,13 @@ export function NovelDetailView(props: { novelID: number }) {
     novel?.image_urls?.medium ||
     (novel?.series as any)?.cover_image_urls?.medium ||
     null
+  // ambientPalette / ambientAlgorithm / ambientEnabled 仍要给 WebView 正文生成环境光 CSS，
+  // 信息面板则改为自己走足迹看板那套 hook（不再从这里透传）。
   const {
     ambientBackground,
     ambientPalette,
     ambientAlgorithm,
     ambientEnabled,
-    ambientIntensity,
   } = useNovelExperimentalAmbientPalette(coverUrl)
 
 
@@ -1417,10 +1418,7 @@ export function NovelDetailView(props: { novelID: number }) {
               textLength={textLength}
               seriesID={resolvedSeriesID}
               seriesTitle={resolvedSeriesTitle}
-              ambientEnabled={ambientEnabled}
-              ambientPalette={ambientPalette}
-              ambientAlgorithm={ambientAlgorithm}
-              ambientIntensity={ambientIntensity}
+              coverUrl={coverUrl}
               readerReady={readerReady}
               onClose={() => setShowInfoCard(false)}
               onNavigateAway={() => setShowInfoCard(false)}

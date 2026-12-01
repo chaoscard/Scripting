@@ -1182,16 +1182,16 @@ export function HistoryAnalyticsView(props: HistoryAnalyticsViewProps) {
       toolbar={{
         topBarLeading: props.onDismiss ? (
           <Button
+            title="关闭"
+            systemImage="xmark"
             action={() => {
               triggerHaptic("light")
               props.onDismiss!()
             }}
-          >
-            <Image systemName="xmark" />
-          </Button>
+          />
         ) : undefined,
         principal: (
-          <Text font="headline" fontWeight="semibold">
+          <Text font="headline" fontWeight="bold">
             我的足迹
           </Text>
         ),

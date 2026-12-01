@@ -141,6 +141,15 @@ export function appCustomTint(): Color | undefined {
   return undefined
 }
 
+/** 自定义玻璃色调的十六进制值；未开启时为 undefined（供 WebView 内部 CSS 使用） */
+export function appCustomTintHex(): string | undefined {
+  const settings = loadSettings()
+  if (settings.glassCustomTintEnabled && settings.glassTintColor) {
+    return settings.glassTintColor
+  }
+  return undefined
+}
+
 /**
  * 获取带微透明度的自定义行/卡片背景色。
  * 若开启了「自定义玻璃色调」，返回根据当前色调和浓度合成的微透明色；

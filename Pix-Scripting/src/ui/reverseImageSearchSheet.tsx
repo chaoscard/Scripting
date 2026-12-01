@@ -280,17 +280,13 @@ export function ReverseImageSearchSheet(props: {
                 frame={{ maxWidth: "infinity" }}
               >
                 <Button
-                  buttonStyle="borderedProminent"
+                  title="从相册选取图片"
+                  systemImage="photo.on.rectangle"
+                  buttonStyle="glassProminent"
+                  tint="systemBlue"
                   controlSize="large"
                   action={handlePickFromPhotos}
-                >
-                  <HStack alignment="center" spacing={8} padding={{ horizontal: 8, vertical: 4 }}>
-                    <Image systemName="photo.on.rectangle" font="headline" />
-                    <Text font="headline" fontWeight="semibold">
-                      从相册选取图片
-                    </Text>
-                  </HStack>
-                </Button>
+                />
               </VStack>
             )}
 

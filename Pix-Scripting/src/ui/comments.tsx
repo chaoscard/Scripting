@@ -421,7 +421,10 @@ export function CommentsSheet(props: {
             <Button
               title="关闭"
               systemImage="xmark"
-              action={props.onClose}
+              action={() => {
+                triggerHaptic("light")
+                props.onClose!()
+              }}
             />
           ) : undefined,
           principal: (
