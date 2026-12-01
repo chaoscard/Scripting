@@ -2,34 +2,26 @@ import {
   Button,
   Device,
   Divider,
-  FlowLayout,
+  GeometryReader,
   Group,
   HStack,
   Image,
-  LazyVStack,
   LongPressGesture,
   Menu,
-  NavigationLink,
-  Picker,
-  ProgressView,
   Rectangle,
   ScrollView,
-  ScrollViewReader,
   Spacer,
   Text,
+  VStack,
+  ZStack,
   useCallback,
   useEffect,
   useMemo,
-  useObservable,
   useRef,
   useState,
-  VStack,
-  ZStack,
-  VirtualNode,
-  type Color,
-  type ScrollViewProxy,
+  type VirtualNode,
 } from "scripting"
-import { appGlass, appInteractiveGlass, appThemeColor } from "./components/glass"
+import { appInteractiveGlass } from "./components/glass"
 import { shadowFloat } from "./components/shadow"
 import {
   addNovelBookmark,
@@ -37,21 +29,17 @@ import {
   deleteNovelMarker,
   followDetail,
   followUser,
-  nextNovels,
   novelBookmarkDetail,
   novelBookmarkTags,
   novelDetail,
   novelViewerData,
-  relatedNovels,
   removeNovelBookmark,
   unfollowUser,
-  userNovels,
 } from "../api/pixiv"
 import { session } from "../api/session"
 import { triggerHaptic } from "../platform/haptics"
 import { exportNovelToEpub } from "../downloader"
 import {
-  currentBatchSize,
   useAsyncGuard,
   useLatest,
   useNovelBookmark,
@@ -59,12 +47,9 @@ import {
   useLayoutMetrics,
   useOpenBookmarkDetailListener,
   useOpenRelatedUsersListener,
-  usePagedList,
-  waitForNovelLoadingFeedback,
 } from "./Hooks"
 import { useNovelExperimentalAmbientPalette } from "./ambient"
 import { useFloatingCapsuleHeight } from "./bottomAccessory"
-import { novelThumbUrlOf, prefetch } from "../image/imageLoader"
 import {
   recordNovelHistory,
   updateNovelHistoryBookmark,
@@ -77,7 +62,6 @@ import {
 import { getSeriesByWorkID, recordWorkSeriesAssociation } from "../store/seriesCache"
 import {
   getEffectiveFollowState,
-  getUserFollowRestrict,
   isUserFollowed,
   notifyUserFollowChanged,
   onUserFollowChanged,
@@ -90,35 +74,26 @@ import {
   recordNovelMarker,
 } from "../store/bookmarkSync"
 import { cacheNovel, getCachedNovel } from "../store/novelCache"
-import type { PixivNovel, PixivNovelDetail, PixivUser, PixivUserPreview, TextEmbeddedImage } from "../types"
+import type { PixivNovel, PixivNovelDetail, TextEmbeddedImage } from "../types"
 import {
   loadSettings,
   onSettingsChanged,
 } from "../store/settings"
 import {
   getNovelContentBlockReason,
-  isNovelContentVisible,
 } from "../store/contentFilter"
 import {
   AvatarImage,
   BookmarkDetailSheet,
   ErrorView,
-  ExpandableIntroduction,
-  formatDate,
-  formatNumber,
-  formatWordCount,
   LoadingView,
-  LoadMoreTrigger,
-  NovelCard,
-  RelatedSection,
   RelatedUsersSheet,
-  TagChip,
 } from "./components"
-import { SeriesEpisodePager } from "./SeriesEpisodePager"
-import { formatPixivRubyText, NovelReaderView, NovelReaderWebView } from "./NovelReader"
+import { formatPixivRubyText } from "./NovelReader"
 import type { NovelChapterEntry } from "./NovelReader"
-import { ConnectionRow } from "./components/ConnectionRow"
 import { NovelImmersiveReaderView } from "./NovelImmersiveReader"
+import { NovelReaderEngine } from "./NovelReaderEngine"
+import { NovelInfoSheet } from "./NovelInfoSheet"
 import {
   PAGE_TOOLBAR_BACKGROUND,
   PAGE_TOOLBAR_BACKGROUND_VISIBILITY,
@@ -126,13 +101,8 @@ import {
 import { CommentsSheet } from "./comments"
 import { NovelAISheet, type NovelAIMode } from "./aiSheet"
 import { NovelTypographySheet } from "./NovelTypographySheet"
-import {
-  loadNovelReaderSettings,
-  onNovelReaderSettingsChanged,
-  type NovelReaderSettings,
-} from "../store/novelReaderSettings"
 import { cleanHtmlCaption } from "../api/aiService"
-import { renderDestination, requestPixivRoute } from "../store/routeNavigation"
+import { requestPixivRoute } from "../store/routeNavigation"
 import { AppNavigationLink, useDualRoute } from "./DualRouteContext"
 import { getActiveZoomNamespace } from "./NavigationZoomContext"
 
@@ -206,13 +176,10 @@ export function NovelDetailView(props: { novelID: number }) {
   const [showAISheet, setShowAISheet] = useState(false)
   const [showTypographySheet, setShowTypographySheet] = useState(false)
   const [showImmersiveReader, setShowImmersiveReader] = useState(false)
-  const [readerSettings, setReaderSettings] = useState<NovelReaderSettings>(() => loadNovelReaderSettings())
   const [aiMode, setAIMode] = useState<NovelAIMode>("caption")
   const [markerPage, setMarkerPage] = useNovelMarker(novelID, null)
-  const initialProgress = useMemo(() => getNovelProgress(novelID), [novelID])
-  const scrollPos = useObservable<string | null>(initialProgress?.chunkId ?? null)
   const [currentPage, setCurrentPage] = useState<number>(
-    () => initialProgress?.page ?? getCachedNovelMarker(novelID) ?? 1
+    () => getNovelProgress(novelID)?.page ?? getCachedNovelMarker(novelID) ?? 1
   )
   const [totalPages, setTotalPages] = useState(1)
   const [chapters, setChapters] = useState<NovelChapterEntry[]>([])
@@ -237,6 +204,7 @@ export function NovelDetailView(props: { novelID: number }) {
   const tocMenuItems = useMemo(() => [...tocItems].reverse(), [tocItems])
   // 浮动控件（快捷球 + 目录球）显隐：滚动时淡出，轻点正文切换
   const [chromeVisible, setChromeVisible] = useState(true)
+  const [showInfoCard, setShowInfoCard] = useState(false)
   // 竖排正文的跳转指令：竖排跑在 WebView 里，SwiftUI 滚不到，只能下发给它
   const [jumpTarget, setJumpTarget] = useState<{ id: string; nonce: number } | null>(null)
   const [markerBusy, setMarkerBusy] = useState(false)
@@ -273,10 +241,7 @@ export function NovelDetailView(props: { novelID: number }) {
   const guard = useAsyncGuard()
   const novelRef = useLatest(novel)
   const errorRef = useLatest(error)
-  const readerSettingsRef = useLatest(readerSettings)
   const currentPageRef = useLatest(currentPage)
-  // 滚动时静默跟踪的「当前第几页」，只给书签接口与进度记录用，不驱动 UI
-  const visiblePageRef = useRef<number | null>(null)
   const recordedIDRef = useRef<number | null>(null)
 
   useEffect(() => {
@@ -290,38 +255,10 @@ export function NovelDetailView(props: { novelID: number }) {
       recordNovelHistory(n)
     }
   }, [novelID])
-  const proxyRef = useRef<ScrollViewProxy | null>(null)
-  const initialScrollChunkIdRef = useRef<string | null>(initialProgress?.chunkId ?? null)
-  const lastRecordedChunkRef = useRef<string | null>(initialProgress?.chunkId ?? null)
-  const isRestoringScrollRef = useRef<boolean>(
-    Boolean(
-      initialProgress?.chunkId &&
-        initialProgress.chunkId !== "novel-top-anchor" &&
-        initialProgress.chunkId !== "novel-header-content"
-    )
+  // 正文引擎首帧落位用的分块 id：初始化读一次存档，之后由引擎的进度回调维护。
+  const lastRecordedChunkRef = useRef<string | null>(
+    getNovelProgress(novelID)?.chunkId ?? null
   )
-  const hasRestoredScrollRef = useRef(false)
-  const isUnmountingRef = useRef(false)
-  const isDisappearedRef = useRef(false)
-  const lastDeviceLandscapeRef = useRef(Device.isLandscape)
-  const lastScreenWidthRef = useRef(Device.screen.width)
-  const lastLayoutWidthRef = useRef(layout.width)
-  const isLayoutResizingRef = useRef(false)
-  const resizeDebounceTimerRef = useRef<any>(null)
-
-  // 1. Render 阶段同步探测物理转屏与栏宽剧烈突变（不等异步 useEffect，消灭毫秒级真空期）
-  const currentLandscape = Device.isLandscape
-  const currentScreenWidth = Device.screen.width
-  const currentLayoutWidth = layout.width
-
-  const hasOrientationChanged = currentLandscape !== lastDeviceLandscapeRef.current
-  const hasScreenWidthChanged = Math.abs(currentScreenWidth - lastScreenWidthRef.current) > 20
-  const hasLayoutWidthChanged = Math.abs(currentLayoutWidth - lastLayoutWidthRef.current) > 25
-
-  if (hasOrientationChanged || hasScreenWidthChanged || hasLayoutWidthChanged) {
-    isLayoutResizingRef.current = true
-    isRestoringScrollRef.current = true
-  }
 
   const rawSeries = novel?.series ?? (novel as any)?.novel_series
   const rawSeriesObj = Array.isArray(rawSeries) ? rawSeries[0] : rawSeries
@@ -340,164 +277,9 @@ export function NovelDetailView(props: { novelID: number }) {
     ambientPalette,
     ambientAlgorithm,
     ambientEnabled,
+    ambientIntensity,
   } = useNovelExperimentalAmbientPalette(coverUrl)
 
-  const performScrollRestoration = useCallback(
-    (targetChunk?: string, forceDirect = false) => {
-      if (!forceDirect && readerSettingsRef.current.layoutDirection === "vertical") {
-        isRestoringScrollRef.current = false
-        hasRestoredScrollRef.current = true
-        scrollPos.setValue("novel-top-anchor")
-        try {
-          proxyRef.current?.scrollTo("novel-top-anchor", "top")
-        } catch {}
-        return
-      }
-
-      const saved = getNovelProgress(novelID)
-      const target =
-        targetChunk ??
-        saved?.chunkId ??
-        (saved?.page && saved.page > 1 ? `page-${saved.page}` : undefined)
-
-      if (
-        !target ||
-        target === "novel-top-anchor" ||
-        target === "novel-header-content"
-      ) {
-        isRestoringScrollRef.current = false
-        hasRestoredScrollRef.current = true
-        return
-      }
-
-      initialScrollChunkIdRef.current = target
-      lastRecordedChunkRef.current = target
-      isRestoringScrollRef.current = true
-      scrollPos.setValue(target)
-
-      const attempts = [30, 80, 160, 300, 550, 900, 1400]
-      attempts.forEach((delay) => {
-        setTimeout(() => {
-          if (isDisappearedRef.current || isUnmountingRef.current) return
-          try {
-            scrollPos.setValue(target)
-            proxyRef.current?.scrollTo(target, "top")
-          } catch {}
-        }, delay)
-      })
-
-      setTimeout(() => {
-        isRestoringScrollRef.current = false
-        hasRestoredScrollRef.current = true
-      }, 1600)
-    },
-    [novelID, scrollPos]
-  )
-
-  // 监听屏幕旋转与栏宽剧烈变化（尤其是平行视界）：加锁防误报 + 稳定后自动重锚定恢复
-  useEffect(() => {
-    const orientationChanged = Device.isLandscape !== lastDeviceLandscapeRef.current
-    const screenWidthChanged = Math.abs(Device.screen.width - lastScreenWidthRef.current) > 20
-    const layoutWidthChanged = Math.abs(layout.width - lastLayoutWidthRef.current) > 25
-
-    lastDeviceLandscapeRef.current = Device.isLandscape
-    lastScreenWidthRef.current = Device.screen.width
-    lastLayoutWidthRef.current = layout.width
-
-    if (!orientationChanged && !screenWidthChanged && !layoutWidthChanged) {
-      return
-    }
-
-    isLayoutResizingRef.current = true
-    isRestoringScrollRef.current = true
-
-    if (resizeDebounceTimerRef.current) {
-      clearTimeout(resizeDebounceTimerRef.current)
-    }
-
-    resizeDebounceTimerRef.current = setTimeout(() => {
-      if (isDisappearedRef.current || isUnmountingRef.current) return
-
-      // 横排模式下：主动将 ScrollView 精准重新锚定回当前阅读的分块
-      if (readerSettingsRef.current.layoutDirection === "horizontal") {
-        const saved = getNovelProgress(novelID)
-        const target =
-          lastRecordedChunkRef.current ??
-          saved?.chunkId ??
-          (saved?.page && saved.page > 1 ? `page-${saved.page}` : undefined)
-
-        if (
-          target &&
-          target !== "novel-top-anchor" &&
-          target !== "novel-header-content"
-        ) {
-          performScrollRestoration(target, true)
-        } else {
-          isRestoringScrollRef.current = false
-        }
-      }
-
-      // 稍后解开布局重排保护锁
-      setTimeout(() => {
-        isLayoutResizingRef.current = false
-      }, 350)
-    }, 200)
-
-    return () => {
-      if (resizeDebounceTimerRef.current) {
-        clearTimeout(resizeDebounceTimerRef.current)
-      }
-    }
-  }, [layout.width, novelID, performScrollRestoration])
-
-  useEffect(() => {
-    return onNovelReaderSettingsChanged((updated) => {
-      const prevDirection = readerSettingsRef.current.layoutDirection
-      const newDirection = updated.layoutDirection
-      readerSettingsRef.current = updated
-      setReaderSettings(updated)
-
-      if (prevDirection !== newDirection) {
-        flushNovelProgress()
-        const saved = getNovelProgress(novelID)
-        const targetPage = saved?.page ?? 1
-        const targetChunk = saved?.chunkId ?? (targetPage > 1 ? `page-${targetPage}` : undefined)
-
-        if (targetPage !== currentPageRef.current) {
-          setCurrentPage(targetPage)
-        }
-
-        if (newDirection === "horizontal") {
-          // 切换回横排模式：必须立即重置恢复锁，并精确执行目标分块定位
-          if (
-            targetChunk &&
-            targetChunk !== "novel-top-anchor" &&
-            targetChunk !== "novel-header-content"
-          ) {
-            performScrollRestoration(targetChunk, true)
-          }
-        } else if (newDirection === "vertical") {
-          // 切换到竖排模式：重置外层整体 ScrollView 至顶部小说区域，绝不跌落到相关推荐区
-          isRestoringScrollRef.current = false
-          hasRestoredScrollRef.current = true
-          scrollPos.setValue("novel-top-anchor")
-          try {
-            proxyRef.current?.scrollTo("novel-top-anchor", "top")
-          } catch {}
-          const delays = [20, 60, 120, 250, 450]
-          delays.forEach((d) => {
-            setTimeout(() => {
-              if (isDisappearedRef.current || isUnmountingRef.current) return
-              try {
-                scrollPos.setValue("novel-top-anchor")
-                proxyRef.current?.scrollTo("novel-top-anchor", "top")
-              } catch {}
-            }, d)
-          })
-        }
-      }
-    })
-  }, [novelID, performScrollRestoration])
 
   async function load() {
     const g = guard()
@@ -583,15 +365,8 @@ export function NovelDetailView(props: { novelID: number }) {
       }
       if (savedProgress?.page && savedProgress.page > 0) {
         setCurrentPage(savedProgress.page)
-        if (
-          savedProgress.chunkId &&
-          savedProgress.chunkId !== "novel-top-anchor" &&
-          savedProgress.chunkId !== "novel-header-content"
-        ) {
-          initialScrollChunkIdRef.current = savedProgress.chunkId
+        if (savedProgress.chunkId) {
           lastRecordedChunkRef.current = savedProgress.chunkId
-          isRestoringScrollRef.current = true
-          scrollPos.setValue(savedProgress.chunkId)
         }
       } else if (targetMarker && targetMarker > 1) {
         setCurrentPage(targetMarker)
@@ -624,27 +399,14 @@ export function NovelDetailView(props: { novelID: number }) {
   useEffect(() => {
     const saved = getNovelProgress(novelID)
     const cachedMarker = getCachedNovelMarker(novelID)
-    const targetPage = saved?.page ?? cachedMarker ?? 1
-    setCurrentPage(targetPage)
-    initialScrollChunkIdRef.current = saved?.chunkId ?? null
+    setCurrentPage(saved?.page ?? cachedMarker ?? 1)
     lastRecordedChunkRef.current = saved?.chunkId ?? null
-    isRestoringScrollRef.current = Boolean(
-      saved?.chunkId &&
-        saved.chunkId !== "novel-top-anchor" &&
-        saved.chunkId !== "novel-header-content"
-    )
-    hasRestoredScrollRef.current = false
-    if (saved?.chunkId && saved.chunkId !== "novel-top-anchor") {
-      scrollPos.setValue(saved.chunkId)
-    }
     load()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [novelID])
 
   useEffect(() => {
-    isUnmountingRef.current = false
     return () => {
-      isUnmountingRef.current = true
       flushNovelProgress()
     }
   }, [])
@@ -818,54 +580,19 @@ export function NovelDetailView(props: { novelID: number }) {
       if (newPage < 1) return
       const clamped = totalPages > 1 ? Math.min(newPage, totalPages) : newPage
       setCurrentPage(clamped)
-      initialScrollChunkIdRef.current = null
-      lastRecordedChunkRef.current = null
-      hasRestoredScrollRef.current = true
       const target = totalPages > 1 ? `page-${clamped}` : "novel-top-anchor"
-      scrollPos.setValue(target)
       recordNovelProgress(novelID, clamped, undefined, true)
-      isRestoringScrollRef.current = true
-      if (readerSettingsRef.current.layoutDirection === "vertical") {
-        setJumpTarget({ id: target, nonce: Date.now() })
-      } else {
-        try {
-          proxyRef.current?.scrollTo(target, "top")
-        } catch {
-          // ignore
-        }
-      }
-      setTimeout(() => {
-        isRestoringScrollRef.current = false
-      }, 400)
+      setJumpTarget({ id: target, nonce: Date.now() })
     },
-    [novelID, scrollPos, totalPages]
+    [novelID, totalPages]
   )
 
   // 目录跳转：整篇渲染后章节节点一定存在，直接滚到对应节点
-  const handleTOCJump = useCallback(
-    (chunkId: string) => {
-      triggerHaptic("light")
-      initialScrollChunkIdRef.current = null
-      lastRecordedChunkRef.current = null
-      hasRestoredScrollRef.current = true
-      isRestoringScrollRef.current = true
-      scrollPos.setValue(chunkId)
-      // 竖排：章节节点在 WebView 内部，只能转成 JS 跳转；横排：直接滚原生节点
-      if (readerSettingsRef.current.layoutDirection === "vertical") {
-        setJumpTarget({ id: chunkId, nonce: Date.now() })
-      } else {
-        try {
-          proxyRef.current?.scrollTo(chunkId, "top")
-        } catch {
-          // ignore
-        }
-      }
-      setTimeout(() => {
-        isRestoringScrollRef.current = false
-      }, 400)
-    },
-    [scrollPos]
-  )
+  const handleTOCJump = useCallback((chunkId: string) => {
+    triggerHaptic("light")
+    // 章节节点与页码节点都在 WebView 内部，统一交给引擎 scrollIntoView
+    setJumpTarget({ id: chunkId, nonce: Date.now() })
+  }, [])
 
   const handleReaderReady = useCallback((parsedTotalPages: number, parsedChapters: NovelChapterEntry[]) => {
     setTotalPages(parsedTotalPages)
@@ -875,45 +602,8 @@ export function NovelDetailView(props: { novelID: number }) {
       if (prev > parsedTotalPages) return parsedTotalPages
       return prev
     })
-    if (readerSettingsRef.current.layoutDirection === "horizontal") {
-      const saved = getNovelProgress(novelID)
-      const target = saved?.chunkId
-      if (target && target !== "novel-top-anchor" && target !== "novel-header-content") {
-        performScrollRestoration(target)
-      }
-    }
-  }, [novelID, performScrollRestoration, readerSettingsRef])
-
-  useEffect(() => {
-    if (readerReady && !loading) {
-      if (readerSettingsRef.current.layoutDirection === "vertical") {
-        isRestoringScrollRef.current = false
-        hasRestoredScrollRef.current = true
-        scrollPos.setValue("novel-top-anchor")
-        try {
-          proxyRef.current?.scrollTo("novel-top-anchor", "top")
-        } catch {}
-        return
-      }
-
-      const target = initialScrollChunkIdRef.current
-      if (
-        target &&
-        target !== "novel-top-anchor" &&
-        target !== "novel-header-content" &&
-        !hasRestoredScrollRef.current
-      ) {
-        hasRestoredScrollRef.current = true
-        performScrollRestoration(target)
-      } else {
-        const t = setTimeout(() => {
-          isRestoringScrollRef.current = false
-          hasRestoredScrollRef.current = true
-        }, 200)
-        return () => clearTimeout(t)
-      }
-    }
-  }, [readerReady, loading, performScrollRestoration, readerSettingsRef])
+    // 首帧落位由引擎的 initialChunkId 直接写进 HTML，无需二次滚动
+  }, [])
 
   async function handleToggleSpecificPageMarker(targetPage: number) {
     if (!novel || markerBusy) return
@@ -935,7 +625,7 @@ export function NovelDetailView(props: { novelID: number }) {
   }
 
   async function handleToggleMarker() {
-    const target = visiblePageRef.current ?? (currentPage || markerPage || 1)
+    const target = currentPage || markerPage || 1
     await handleToggleSpecificPageMarker(target)
   }
 
@@ -1079,6 +769,7 @@ export function NovelDetailView(props: { novelID: number }) {
   }
 
   const current = novel
+
 
   if (resolvedSeriesID) {
     recordWorkSeriesAssociation(current.id, "novel", resolvedSeriesID, resolvedSeriesTitle, resolvedEpisodeNumber)
@@ -1248,12 +939,61 @@ export function NovelDetailView(props: { novelID: number }) {
     )
   }
 
+  // 信息浮球：纯静态信息的入口，内容与正文完全分离
+  function renderInfoButton() {
+    return (
+      <Button
+        buttonStyle="plain"
+        action={() => {
+          triggerHaptic("light")
+          setShowInfoCard(true)
+        }}
+      >
+        <ZStack
+          alignment="center"
+          frame={{ width: 46, height: 46 }}
+          glassEffect={appInteractiveGlass("circle")}
+          contentShape="circle"
+          shadow={shadowFloat}
+        >
+          <Image
+            systemName="text.book.closed"
+            font="headline"
+            fontWeight="semibold"
+            foregroundStyle="label"
+          />
+        </ZStack>
+      </Button>
+    )
+  }
+
   function renderFloatingActionLayer() {
     if (!current) return null
 
-    const tocPos = quickActionPos === "leading" ? "trailing" : "leading"
     const quickBtn = renderQuickButton()
     const tocBtn = renderTOCButton()
+    const infoBtn = renderInfoButton()
+
+    // 三槽填位：快捷球 → 目录球 → 信息球取第一个空槽；两侧都满才居中
+    const quickSlot: "leading" | "trailing" | null =
+      !isAppleMusic && quickActionEnabled ? quickActionPos : null
+    const tocSlot: "leading" | "trailing" | null =
+      tocItems.length > 0
+        ? quickActionPos === "leading"
+          ? "trailing"
+          : "leading"
+        : null
+    const infoSlot: "leading" | "trailing" | "center" =
+      quickSlot !== "leading" && tocSlot !== "leading"
+        ? "leading"
+        : quickSlot !== "trailing" && tocSlot !== "trailing"
+        ? "trailing"
+        : "center"
+
+    const leadingView =
+      quickSlot === "leading" ? quickBtn : tocSlot === "leading" ? tocBtn : null
+    const trailingView =
+      quickSlot === "trailing" ? quickBtn : tocSlot === "trailing" ? tocBtn : null
 
     const bottomPadding = 20 + bottomOverlayInset
 
@@ -1266,21 +1006,39 @@ export function NovelDetailView(props: { novelID: number }) {
         animation={{ animation: Animation.smooth({ duration: 0.25 }), value: chromeVisible }}
         allowsHitTesting={chromeVisible}
       >
-        {/* 左侧区域 */}
-        {tocPos === "leading" ? tocBtn : quickBtn}
-
-        <Spacer />
-
-        {/* 右侧区域 */}
-        {tocPos === "trailing" ? tocBtn : quickBtn}
+        {infoSlot === "center" ? (
+          <Group>
+            {leadingView}
+            <Spacer />
+            {infoBtn}
+            <Spacer />
+            {trailingView}
+          </Group>
+        ) : infoSlot === "leading" ? (
+          <Group>
+            {infoBtn}
+            <Spacer />
+            {trailingView}
+          </Group>
+        ) : (
+          <Group>
+            {leadingView}
+            <Spacer />
+            {infoBtn}
+          </Group>
+        )}
       </HStack>
     )
   }
 
 
+
   return (
+    <GeometryReader>
+      {(proxy) => (
     <ZStack
       alignment="bottom"
+      background="systemBackground"
       toolbarBackground={PAGE_TOOLBAR_BACKGROUND}
       toolbarBackgroundVisibility={PAGE_TOOLBAR_BACKGROUND_VISIBILITY}
     >
@@ -1289,105 +1047,20 @@ export function NovelDetailView(props: { novelID: number }) {
       ) : (
         <Rectangle fill={ambientBackground ?? "clear"} ignoresSafeArea={true} />
       )}
-      <ScrollViewReader>
-        {(proxy) => {
-          proxyRef.current = proxy
-          return (
-            <ScrollView
-              scrollContentBackground="hidden"
-              navigationTitle={isDetailPane ? current.title : ""}
-              navigationBarTitleDisplayMode="inline"
+      <ZStack
+        alignment="top"
+        frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+        ignoresSafeArea={true}
+        navigationTitle={isDetailPane ? current.title : ""}
+        navigationBarTitleDisplayMode="inline"
             onAppear={() => {
-              isDisappearedRef.current = false
               const saved = getNovelProgress(novelID)
               if (saved?.page && saved.page !== currentPageRef.current) {
                 setCurrentPage(saved.page)
               }
-              if (readerSettingsRef.current.layoutDirection === "horizontal") {
-                const target = saved?.chunkId
-                if (target && target !== "novel-top-anchor" && target !== "novel-header-content") {
-                  performScrollRestoration(target)
-                }
-              }
             }}
             onDisappear={() => {
-              isDisappearedRef.current = true
               flushNovelProgress()
-            }}
-            onScrollTargetVisibilityChange={{
-              idType: "string",
-              threshold: 0.15,
-              onChanged: (rawIds) => {
-                if (
-                  isUnmountingRef.current ||
-                  isDisappearedRef.current ||
-                  isLayoutResizingRef.current ||
-                  loading ||
-                  !readerReady ||
-                  isRestoringScrollRef.current ||
-                  !hasRestoredScrollRef.current
-                ) {
-                  return
-                }
-                // 竖排模式下，正文阅读进度由 WebView 内部直书引擎独立上报
-                if (readerSettingsRef.current.layoutDirection === "vertical") {
-                  return
-                }
-                const ids = (rawIds as string[]).filter(Boolean)
-                if (!ids || ids.length === 0) return
-
-                // 页码 URL 已移除，但书签接口仍按页打点：静默跟随正文里的「第 N 页」分隔条，
-                // 只写 ref，不驱动任何页面重渲染。
-                const visiblePageId = ids.find((id) => id.startsWith("page-"))
-                if (visiblePageId) {
-                  const parsedPage = parseInt(visiblePageId.slice(5), 10)
-                  if (!isNaN(parsedPage)) visiblePageRef.current = parsedPage
-                }
-
-                // 优先查找正文分块（page-N 只作兜底，避免恢复进度时只能落到页首）
-                const visibleChunkId =
-                  ids.find((id) => isNovelChunkId(id) && !id.startsWith("page-")) ??
-                  ids.find((id) => isNovelChunkId(id))
-                const isHeaderVisible =
-                  ids.includes("novel-header-content") || ids.includes("novel-top-anchor")
-
-                if (isHeaderVisible && !visibleChunkId) {
-                  // 保护性门禁：
-                  // 1. 若当前页 > 1，绝不覆写为顶部 undefined；
-                  // 2. 若当前已读到正文分块，绝不抹杀已记录的 chunk。
-                  if (currentPageRef.current > 1) {
-                    return
-                  }
-                  if (lastRecordedChunkRef.current) {
-                    return
-                  }
-                  lastRecordedChunkRef.current = null
-                  recordNovelProgress(novelID, currentPageRef.current, undefined)
-                  return
-                }
-
-                if (visibleChunkId) {
-                  // 单调防倒退保护：如果用户已读到后面的正文 chunk（如 chunk-10 以上），
-                  // 而新进入的 visibleChunkId 是最开头的分块（如 chunk-0/chunk-1），
-                  // 坚决判定为尺寸突变排版重流的瞬态露顶，拒绝写入！
-                  const prevChunk = lastRecordedChunkRef.current
-                  if (
-                    prevChunk &&
-                    (visibleChunkId === "chunk-0" || visibleChunkId === "chunk-1") &&
-                    prevChunk !== "chunk-0" &&
-                    prevChunk !== "chunk-1"
-                  ) {
-                    return
-                  }
-
-                  lastRecordedChunkRef.current = visibleChunkId
-                  recordNovelProgress(
-                    novelID,
-                    visiblePageRef.current ?? currentPageRef.current,
-                    visibleChunkId
-                  )
-                }
-              },
             }}
             toolbar={(() => {
               const hideToolbarBookmark = !isAppleMusic && quickActionEnabled && quickActionType === "bookmark"
@@ -1610,169 +1283,32 @@ export function NovelDetailView(props: { novelID: number }) {
       }
     })()}
     >
-      <VStack
-        alignment="leading"
-        spacing={12}
-        frame={{ maxWidth: "infinity" }}
-        scrollTargetLayout={true}
-      >
-        <VStack key="novel-header-content" alignment="leading" spacing={12} padding={{ horizontal: 8, top: 12 }}>
-          <VStack alignment="leading" spacing={8}>
-            {/* 小说标题 */}
-            <Text font="subheadline" fontWeight="semibold" foregroundStyle="secondaryLabel">
-              {current.title}
-            </Text>
-
-            {/* 统计指标 */}
-            <HStack spacing={10}>
-              <HStack spacing={3}>
-                <Image systemName="eye" font="footnote" />
-                <Text font="footnote">
-                  {formatNumber(current.total_view)}
-                </Text>
-              </HStack>
-              <HStack spacing={3}>
-                <Image systemName="heart" font="footnote" />
-                <Text font="footnote">
-                  {formatNumber(current.total_bookmarks)}
-                </Text>
-              </HStack>
-              <Button
-                buttonStyle="plain"
-                action={() => {
-                  triggerHaptic("selection")
-                  setShowComments(true)
-                }}
-              >
-                <HStack spacing={3}>
-                  <Image systemName="bubble.left" font="footnote" foregroundStyle={appThemeColor("systemBlue")} />
-                  <Text font="footnote">
-                    {formatNumber(current.total_comments)}
-                  </Text>
-                </HStack>
-              </Button>
-              {Boolean(current.text_length || text.length) && (
-                <HStack spacing={3}>
-                  <Image systemName="character.cursor.ibeam" font="footnote" />
-                  <Text font="footnote">
-                    {formatWordCount(current.text_length ?? text.length)}
-                  </Text>
-                </HStack>
-              )}
-              <Text font="footnote">
-                {formatDate(current.create_date)}
-              </Text>
-            </HStack>
-          </VStack>
-
-          {/* 系列 */}
-          {Boolean(resolvedSeriesID) || Boolean(current.series_prev?.id) || Boolean(current.series_next?.id) ? (
-            <VStack alignment="leading" spacing={6} frame={{ maxWidth: "infinity" }}>
-              <Text font="subheadline" fontWeight="semibold" foregroundStyle="secondaryLabel">
-                系列
-              </Text>
-              <VStack
-                alignment="leading"
-                spacing={10}
-                padding={{ top: 12, horizontal: 12, bottom: 12 }}
-                glassEffect={appGlass({ type: "rect", cornerRadius: 14 })}
-                frame={{ maxWidth: "infinity" }}
-                contentShape="rect"
-              >
-                {Boolean(resolvedSeriesID) ? (
-                  <AppNavigationLink
-                    value={`novelSeries:${resolvedSeriesID}`}
-                    frame={{ maxWidth: "infinity" }}
-                  >
-                    <HStack alignment="center" spacing={8} frame={{ maxWidth: "infinity" }}>
-                      <Text
-                        font="subheadline"
-                        fontWeight="semibold"
-                        foregroundStyle="tintColor"
-                        lineLimit={2}
-                      >
-                        {resolvedSeriesTitle || "系列详情"}
-                      </Text>
-                      <Spacer />
-                      <Image
-                        systemName="chevron.right"
-                        font="footnote"
-                        fontWeight="semibold"
-                        foregroundStyle="secondaryLabel"
-                      />
-                    </HStack>
-                  </AppNavigationLink>
-                ) : null}
-
-                {(Boolean(current.series_prev?.id) || Boolean(current.series_next?.id)) &&
-                Boolean(resolvedSeriesID) ? (
-                  <Divider />
-                ) : null}
-
-                {Boolean(current.series_prev?.id) && current.series_prev ? (
-                  <AppNavigationLink value={`novel:${current.series_prev.id}`}>
-                    <Text font="subheadline" foregroundStyle="tintColor" lineLimit={1}>
-                      ← 上一话：{current.series_prev.title || "上一话"}
-                    </Text>
-                  </AppNavigationLink>
-                ) : null}
-
-                {Boolean(current.series_next?.id) && current.series_next ? (
-                  <AppNavigationLink value={`novel:${current.series_next.id}`}>
-                    <Text font="subheadline" foregroundStyle="tintColor" lineLimit={1}>
-                      下一话：{current.series_next.title || "下一话"} →
-                    </Text>
-                  </AppNavigationLink>
-                ) : null}
-              </VStack>
-            </VStack>
-          ) : null}
-
-          {/* 简介 */}
-          <ExpandableIntroduction
-            title="简介"
-            caption={current.caption}
-            routeDestination={renderDestination}
-          />
-
-          {/* 标签 */}
-          {current.tags.length > 0 ? (
-            <VStack alignment="leading" spacing={6}>
-              <Text font="subheadline" fontWeight="semibold" foregroundStyle="secondaryLabel">
-                标签
-              </Text>
-              <FlowLayout spacing={4}>
-                {current.tags.map((tag) => (
-                  <TagChip
-                    key={tag.name}
-                    name={tag.name}
-                    tagName={tag.name}
-                    translatedName={tag.translated_name ?? undefined}
-                    value={`novelTag:${encodeURIComponent(tag.name)}`}
-                    compact
-                  />
-                ))}
-              </FlowLayout>
-            </VStack>
-          ) : null}
-        </VStack>
-
-        {/* 正文 */}
+        {/* 正文：纯 WebView 自滚，chunk 定位全部回到 DOM */}
         {text ? (
-          <NovelReaderView
+          <NovelReaderEngine
             novelId={current.id}
-            text={text}
             title={current.title}
-            markerPage={markerPage}
-            currentPage={currentPage}
-            jumpTarget={jumpTarget}
-            onToggleChrome={() => setChromeVisible((prev) => !prev)}
+            text={text}
             textEmbeddedImages={textEmbeddedImages}
+            initialChunkId={
+              lastRecordedChunkRef.current ??
+              getNovelProgress(novelID)?.chunkId ??
+              undefined
+            }
+            initialPage={currentPage}
+            seriesID={resolvedSeriesID}
+            seriesTitle={resolvedSeriesTitle}
+            seriesPrev={current.series_prev}
+            seriesNext={current.series_next}
+            episodeNumber={resolvedEpisodeNumber}
             ambientEnabled={ambientEnabled}
             ambientPalette={ambientPalette}
             ambientAlgorithm={ambientAlgorithm}
-            onJumpToPage={handlePageChange}
-            onReady={handleReaderReady}
+            jumpTarget={jumpTarget}
+            topPadding={proxy.safeAreaInsets.top}
+            bottomPadding={proxy.safeAreaInsets.bottom + 96 + bottomOverlayInset}
+            showHeader={false}
+            onToggleChrome={() => setChromeVisible((prev) => !prev)}
             onProgressChange={(page, chunkId) => {
               if (page && page !== currentPageRef.current) {
                 setCurrentPage(page)
@@ -1781,6 +1317,8 @@ export function NovelDetailView(props: { novelID: number }) {
                 lastRecordedChunkRef.current = chunkId
               }
             }}
+            onReady={handleReaderReady}
+            onOpenSeries={(id) => requestPixivRoute(`novelSeries:${id}`)}
           />
         ) : (
           <VStack key="novel-text-empty" padding={{ horizontal: 8 }}>
@@ -1789,41 +1327,6 @@ export function NovelDetailView(props: { novelID: number }) {
             </Text>
           </VStack>
         )}
-
-        {/* 页数翻页器已移除：多页合并到同一个页面后，页间导航交给底部的目录按钮 */}
-
-        {/* 话数翻页器 */}
-        <VStack key="novel-series-pager">
-          <SeriesEpisodePager
-            workID={current.id}
-            seriesID={resolvedSeriesID}
-            seriesTitle={resolvedSeriesTitle}
-            kind="novel"
-            seriesPrev={current.series_prev}
-            seriesNext={current.series_next}
-            episodeNumber={resolvedEpisodeNumber}
-          />
-        </VStack>
-
-        {/* 作者名片与作品橱窗 */}
-        <NovelAuthorCard
-          user={current.user}
-          onFollowSuccess={() => {
-            if (loadSettings().showRelatedUsersOnFollow) {
-              setShowRelatedUsers(true)
-            }
-          }}
-        />
-
-        {/* 相关作品 */}
-        <VStack key={`novel-related-${current.id}`}>
-          <RelatedNovelsSection
-            key={`related-novels-${current.id}`}
-            novelID={current.id}
-            ready={!loading && readerReady}
-          />
-        </VStack>
-      </VStack>
 
       <VStack
         sheet={{
@@ -1907,6 +1410,37 @@ export function NovelDetailView(props: { novelID: number }) {
         }}
       />
       <VStack
+        sheet={{
+          content: (
+            <NovelInfoSheet
+              novel={current}
+              textLength={textLength}
+              seriesID={resolvedSeriesID}
+              seriesTitle={resolvedSeriesTitle}
+              ambientEnabled={ambientEnabled}
+              ambientPalette={ambientPalette}
+              ambientAlgorithm={ambientAlgorithm}
+              ambientIntensity={ambientIntensity}
+              readerReady={readerReady}
+              onClose={() => setShowInfoCard(false)}
+              onNavigateAway={() => setShowInfoCard(false)}
+              onOpenComments={() => {
+                // 同时只能挂一个 sheet：先关本面板，稍后再开评论（与评论区自己跳用户主页的时序一致）
+                setShowInfoCard(false)
+                setTimeout(() => setShowComments(true), 320)
+              }}
+              onFollowSuccess={() => {
+                if (!loadSettings().showRelatedUsersOnFollow) return
+                setShowInfoCard(false)
+                setTimeout(() => setShowRelatedUsers(true), 320)
+              }}
+            />
+          ),
+          isPresented: showInfoCard,
+          onChanged: setShowInfoCard,
+        }}
+      />
+      <VStack
         fullScreenCover={{
           content: (
             <NovelImmersiveReaderView
@@ -1934,7 +1468,8 @@ export function NovelDetailView(props: { novelID: number }) {
                 }
                 if (lastChunkId) {
                   lastRecordedChunkRef.current = lastChunkId
-                  performScrollRestoration(lastChunkId, true)
+                  // 回到详情页后把正文引擎滚回退出时的分块（引擎内部 scrollIntoView）
+                  setJumpTarget({ id: lastChunkId, nonce: Date.now() })
                 }
               }}
               onToggleMarker={handleToggleMarker}
@@ -1954,147 +1489,11 @@ export function NovelDetailView(props: { novelID: number }) {
           onChanged: setShowImmersiveReader,
         }}
       />
-    </ScrollView>
-          )
-        }}
-      </ScrollViewReader>
+      </ZStack>
       {renderFloatingActionLayer()}
     </ZStack>
-  )
-}
-
-function NovelAuthorCard(props: {
-  user: PixivUser
-  onFollowSuccess?: (restrict: "public" | "private") => void
-}) {
-  const { user, onFollowSuccess } = props
-  const [novels, setNovels] = useState<PixivNovel[]>([])
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    let ok = true
-    setLoading(true)
-    void session.call((t: string) => userNovels(user.id, t)).then((r) => {
-      if (!ok) return
-      const list = r.items ?? []
-      setNovels(list)
-      setLoading(false)
-      if (list.length) prefetch(list.slice(0, 3).map(novelThumbUrlOf))
-    }).catch(() => {
-      if (ok) setLoading(false)
-    })
-    return () => { ok = false }
-  }, [user.id])
-
-  const preview: PixivUserPreview = { user, illusts: [], novels, is_muted: false }
-
-  return (
-    <VStack alignment="leading" spacing={6} padding={{ horizontal: 8 }} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-      <Text font="subheadline" fontWeight="semibold" foregroundStyle="secondaryLabel">创作者</Text>
-      <ConnectionRow preview={preview} loading={loading} onFollowSuccess={onFollowSuccess} />
-    </VStack>
-  )
-}
-
-function RelatedNovelsSection(props: {
-  novelID: number
-  ready?: boolean
-}) {
-  const { novelID, ready = true } = props
-
-  // 1. 网络层：主正文就绪后后台请求相关作品，避免与正文抢占网络带宽和调度队列
-  const paged = usePagedList<PixivNovel>({
-    first: (token) => relatedNovels(novelID, token),
-    more: (nextURL, token) => nextNovels(nextURL, token),
-    filter: (items) => filterRelatedNovels(items, novelID),
-    deps: [novelID],
-    enabled: ready,
-    onBatchPublished: (_, pendingItems) =>
-      prefetch(pendingItems.slice(0, currentBatchSize()).map(novelThumbUrlOf)).cancel,
-  })
-  const pagedRef = useLatest(paged)
-
-  // 2. UI交互层：正文末尾触底后播放加载动画，人为提供缓冲防止手势滚过
-  const [revealed, setRevealed] = useState(false)
-  const [animating, setAnimating] = useState(false)
-  const animatingTaskRef = useRef<number>(0)
-
-  useEffect(() => {
-    return onSettingsChanged(() => {
-      pagedRef.current.reapplyFilter()
-    })
-  }, [])
-
-  const handleBottomAppear = useCallback(() => {
-    if (revealed || animating) return
-    const taskId = ++animatingTaskRef.current
-    setAnimating(true)
-    void waitForNovelLoadingFeedback().then(() => {
-      if (animatingTaskRef.current === taskId) {
-        setAnimating(false)
-        setRevealed(true)
-      }
-    })
-  }, [revealed, animating])
-
-  if (!ready) {
-    return null
-  }
-
-  // 尚未触底：正文末尾放置 LazyVStack 触底哨兵，不提前渲染卡片列表，防止用户惯性滚过
-  if (!revealed && !animating) {
-    return (
-      <LazyVStack alignment="leading" spacing={0} frame={{ maxWidth: "infinity" }}>
-        <VStack
-          key={`novel-related-trigger:${novelID}`}
-          spacing={0}
-          frame={{ height: 44, maxWidth: "infinity" }}
-          onAppear={handleBottomAppear}
-        />
-      </LazyVStack>
-    )
-  }
-
-  // 触底动画播放中（展示设置中的 novelLoadingDuration，默认 2000ms）或数据仍在后台加载中
-  const showLoading = animating || paged.initialLoading
-
-  return (
-    <RelatedSection
-      initialLoading={showLoading}
-      error={paged.error}
-      items={paged.items}
-      onRetry={() => {
-        handleBottomAppear()
-        paged.refresh()
-      }}
-      renderContent={(items) => (
-        <LazyVStack alignment="leading" spacing={8} padding={{ horizontal: 8 }}>
-          {items.map((novel, index) => (
-            <NovelCard key={novel.id} novel={novel} priority={index} />
-          ))}
-          <LoadMoreTrigger
-            anchor={items[items.length - 1].id}
-            onLoadMore={paged.loadMore}
-            hasMore={paged.hasMore}
-            isLoading={paged.loadingMore}
-            loadMoreError={paged.loadMoreError}
-            onRetry={paged.retryLoadMore}
-            bottomInset={0}
-          />
-        </LazyVStack>
       )}
-    />
+    </GeometryReader>
   )
 }
 
-function filterRelatedNovels(
-  items: PixivNovel[],
-  currentNovelID?: number
-): PixivNovel[] {
-  const settings = loadSettings()
-  return items.filter(
-    (item) =>
-      item.id !== currentNovelID &&
-      isNovelContentVisible(item, settings)
-  )
-}

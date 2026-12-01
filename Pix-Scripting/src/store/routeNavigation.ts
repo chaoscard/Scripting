@@ -93,6 +93,7 @@ let globalNavigator: PixivRouteNavigator | null = null
 type DualRouteDispatcher = (route: PixivRoute) => boolean
 let globalDualRouteDispatcher: DualRouteDispatcher | null = null
 let pendingRoute: { route: PixivRoute; explicitTab?: PixivTabKind } | null = null
+const routeRequestListeners = new Set<(route: PixivRoute) => void>()
 
 export function setDualRouteDispatcher(dispatcher: DualRouteDispatcher | null): () => void {
   globalDualRouteDispatcher = dispatcher
@@ -134,6 +135,21 @@ export function useIsCurrentTab(tab: PixivTabKind): boolean {
 
 export function getActiveTabKind(): PixivTabKind {
   return activeTabKind
+}
+
+/**
+ * 订阅「任意页面路由请求」。
+ *
+ * 用途：sheet 内的链接一律走「关闭面板 + 全局路由」，onPixivRouteRequested 让面板
+ * 能在压栈的同时把自己收起来（与评论区「先关再跳」同一效果）。
+ */
+export function onPixivRouteRequested(
+  listener: (route: PixivRoute) => void
+): () => void {
+  routeRequestListeners.add(listener)
+  return () => {
+    routeRequestListeners.delete(listener)
+  }
 }
 
 export function registerTabNavigator(
@@ -178,6 +194,14 @@ export function requestPixivRoute(
   if (!rawRoute) return
   const route = normalizeRoute(rawRoute)
   if (!route) return
+
+  if (routeRequestListeners.size > 0) {
+    routeRequestListeners.forEach((fn) => {
+      try {
+        fn(route)
+      } catch {}
+    })
+  }
 
   // 若处于双栏平行视界模式，优先分发至右侧详情宿主
   if (globalDualRouteDispatcher) {

@@ -267,12 +267,26 @@ interface BuildHtmlOptions {
   >
   ambientActive?: boolean
   ambientBgCss?: string
+  /** 详情页注入：正文之前的信息区（替代默认 H1 标题） */
+  headerHtml?: string
+  /** 详情页注入：文末胶囊之后的内容（创作者卡 / 相关作品入口） */
+  afterFooterHtml?: string
+  /** 覆盖内容区上内边距（沉浸式默认 68，详情页更小） */
+  topPadding?: number
+  /** 内容区下内边距（详情页浮球 / 底部配件栏避让） */
+  bottomPadding?: number
+  /** 行内标记渲染器；默认沿用 formatPixivRubyToHtml */
+  renderInline?: (text: string) => string
+  /** 追加到文档样式表末尾的 CSS（详情页的信息区 / 创作者卡） */
+  extraCss?: string
+  /** 追加到文档脚本末尾的 JS（详情页的 data-* 事件委托） */
+  extraJs?: string
 }
 
 /**
  * 构建沉浸式横向流式排版 HTML 模板
  */
-function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string {
+export function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string {
   const {
     chunks,
     settings,
@@ -283,8 +297,15 @@ function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string {
     imageCache,
     ambientActive,
     ambientBgCss: propBgCss,
+    headerHtml,
+    afterFooterHtml,
+    topPadding,
+    renderInline,
+    extraCss,
+    extraJs,
   } = options
   const ambientBgCss = propBgCss || "transparent"
+  const inlineRenderer = renderInline ?? formatPixivRubyToHtml
 
   const fontFamily = resolveFontFamily(settings)
   const weightMap: Record<string, string> = {
@@ -318,7 +339,7 @@ function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string {
       bodyParts.push(
         `<div id="${chunk.id}" class="novel-chunk chapter-block" data-page="${currentPage}" data-chunk-id="${chunk.id}">
           <div class="chapter-tag">CHAPTER</div>
-          <h2 class="chapter-title">${formatPixivRubyToHtml(chunk.title ?? "")}</h2>
+          <h2 class="chapter-title">${inlineRenderer(chunk.title ?? "")}</h2>
         </div>`
       )
     } else if (chunk.type === "uploadedimage") {
@@ -373,7 +394,7 @@ function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string {
         if (p.replace(/[\s\u3000]/g, "").length === 0) {
           pParts.push('<div class="empty-line"></div>')
         } else {
-          pParts.push(`<p class="paragraph">${formatPixivRubyToHtml(p)}</p>`)
+          pParts.push(`<p class="paragraph">${inlineRenderer(p)}</p>`)
         }
       }
       bodyParts.push(
@@ -717,15 +738,17 @@ ${THEME_CSS_VARS}
     text-overflow: ellipsis;
     white-space: nowrap;
   }
+${extraCss ?? ""}
 </style>
 </head>
 <body>
   <div id="ambient-bg-layer" class="ambient-bg-layer"></div>
-  <div class="immersive-content-wrapper">
+  <div class="immersive-content-wrapper"${topPadding !== undefined ? ` style="padding-top:${topPadding}px;"` : ""}>
     <div id="novel-top-anchor" class="novel-chunk" data-page="1" data-chunk-id="novel-top-anchor"></div>
-    <h1 class="novel-header-title">${escapeHtml(title)}</h1>
+    ${headerHtml !== undefined ? headerHtml : `<h1 class="novel-header-title">${escapeHtml(title)}</h1>`}
     ${bodyParts.join("\n")}
     ${footerHtml}
+    ${afterFooterHtml ?? ""}
   </div>
 
   <script>
@@ -984,6 +1007,7 @@ ${THEME_CSS_VARS}
         initObserver();
       }, 250);
     });
+  ${extraJs ?? ""}
   </script>
 </body>
 </html>`
@@ -992,7 +1016,7 @@ ${THEME_CSS_VARS}
 /**
  * 构建沉浸式竖向文库本直书排版 HTML 模板（从右向左翻阅，日式传统文库本排版）
  */
-function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
+export function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
   const {
     chunks,
     settings,
@@ -1003,8 +1027,15 @@ function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
     imageCache,
     ambientActive,
     ambientBgCss: propBgCss,
+    headerHtml,
+    afterFooterHtml,
+    topPadding,
+    renderInline,
+    extraCss,
+    extraJs,
   } = options
   const ambientBgCss = propBgCss || "transparent"
+  const inlineRenderer = renderInline ?? formatPixivRubyToHtml
 
   const fontFamily = resolveFontFamily(settings)
   const weightMap: Record<string, string> = {
@@ -1038,7 +1069,7 @@ function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
       bodyParts.push(
         `<div id="${chunk.id}" class="novel-chunk chapter-block" data-page="${currentPage}" data-chunk-id="${chunk.id}">
           <div class="chapter-tag">CHAPTER</div>
-          <h2 class="chapter-title">${formatPixivRubyToHtml(chunk.title ?? "")}</h2>
+          <h2 class="chapter-title">${inlineRenderer(chunk.title ?? "")}</h2>
         </div>`
       )
     } else if (chunk.type === "uploadedimage") {
@@ -1093,7 +1124,7 @@ function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
         if (p.replace(/[\s\u3000]/g, "").length === 0) {
           pParts.push('<div class="empty-line"></div>')
         } else {
-          pParts.push(`<p class="paragraph">${formatPixivRubyToHtml(p)}</p>`)
+          pParts.push(`<p class="paragraph">${inlineRenderer(p)}</p>`)
         }
       }
       bodyParts.push(
@@ -1488,17 +1519,17 @@ ${THEME_CSS_VARS}
     width: 19px;
     height: 19px;
   }
+${extraCss ?? ""}
 </style>
 </head>
 <body>
   <div id="ambient-bg-layer" class="ambient-bg-layer"></div>
   <div class="vertical-container">
     <div id="novel-top-anchor" class="novel-chunk" data-page="1" data-chunk-id="novel-top-anchor" style="width: 1px; height: 100%; display: inline-block; visibility: hidden;"></div>
-    <div class="vertical-title-section">
-      <h1 class="vertical-header-title">${escapeHtml(title)}</h1>
-    </div>
+    ${headerHtml !== undefined ? headerHtml : `<div class="vertical-title-section"><h1 class="vertical-header-title">${escapeHtml(title)}</h1></div>`}
     ${bodyParts.join("\n")}
     ${footerHtml}
+    ${afterFooterHtml ?? ""}
   </div>
 
   <script>
@@ -1763,6 +1794,7 @@ ${THEME_CSS_VARS}
         initObserver();
       }, 250);
     });
+  ${extraJs ?? ""}
   </script>
 </body>
 </html>`
