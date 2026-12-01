@@ -12,7 +12,6 @@ import {
   calculateLineSpacing,
   loadNovelReaderSettings,
   onNovelReaderSettingsChanged,
-  resolveFontName,
   type NovelReaderSettings,
 } from "../store/novelReaderSettings"
 import {
@@ -20,7 +19,6 @@ import {
   groupChunksByPage,
   parseNovelToChunks,
   type NovelChapterEntry,
-  type NovelChunkItem,
 } from "./NovelReader"
 import type { TextEmbeddedImage } from "../types"
 import type { IllustAmbientPalette } from "../image/colorExtractor"
@@ -33,10 +31,12 @@ import { presentExternalURL, routeForDescriptionLink } from "./components"
 import { appCustomTintHex } from "./components/glass"
 import { recordNovelProgress } from "../store/novelProgress"
 import { useSeriesEpisodeNav } from "./SeriesEpisodePager"
+import { buildImmersiveHtml } from "./NovelImmersiveReader"
 import {
-  buildHorizontalImmersiveHtml,
-  buildVerticalImmersiveHtml,
-} from "./NovelImmersiveReader"
+  getLocalImageDataUrl,
+  resolveFontFamily,
+  resolveUploadedImageUrl,
+} from "./novelReaderShared"
 
 /**
  * 纯正文 WebView 引擎：只负责「把小说正文渲染成可自滚的 HTML + 消息桥」。
@@ -75,87 +75,6 @@ export interface NovelReaderEngineProps {
   onProgressChange?: (page: number, chunkId?: string) => void
   onReady?: (totalPages: number, chapters: NovelChapterEntry[]) => void
   onOpenSeries?: (seriesID: number) => void
-}
-
-function resolveFontFamily(settings: NovelReaderSettings): string {
-  if (settings.fontId === "songti") {
-    return "ui-serif, 'Songti SC', 'Source Han Serif SC', serif"
-  }
-  if (settings.fontId === "kaiti") {
-    return "'Kaiti SC', 'STKaiti', serif"
-  }
-  if (settings.fontId === "yuanti") {
-    return "'Yuanti SC', 'STYuan', sans-serif"
-  }
-  if (settings.fontId === "hiragino_mincho") {
-    return "'Hiragino Mincho ProN', 'HiraMinProN-W3', serif"
-  }
-  if (settings.fontId === "hiragino_maru") {
-    return "'Hiragino Maru Gothic ProN', 'HiraMaruProN-W4', sans-serif"
-  }
-  if (settings.fontId === "hiragino_sans") {
-    return "'Hiragino Sans', 'Hiragino Kaku Gothic ProN', sans-serif"
-  }
-  const fontName = resolveFontName(
-    settings.fontId,
-    settings.customFontPostscriptName
-  )
-  if (fontName) {
-    return `"${fontName}", -apple-system, BlinkMacSystemFont, sans-serif`
-  }
-  return "-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif"
-}
-
-function getLocalImageDataUrl(filePath: string): string | null {
-  try {
-    if (!FileManager.existsSync(filePath)) return null
-    const data = FileManager.readAsDataSync(filePath)
-    if (!data) return null
-    const lower = filePath.toLowerCase()
-    const mime = lower.endsWith(".png")
-      ? "image/png"
-      : lower.endsWith(".webp")
-      ? "image/webp"
-      : "image/jpeg"
-    return `data:${mime};base64,${data.toBase64String()}`
-  } catch {
-    return null
-  }
-}
-
-function getUploadedImageUrl(info?: TextEmbeddedImage): string | null {
-  if (!info) return null
-  return (
-    info.urls?.["1200x1200"] ||
-    info.urls?.original ||
-    info.urls?.["480mw"] ||
-    (info as any)?.urls?.large ||
-    (info as any)?.urls?.medium ||
-    (info as any)?.url ||
-    null
-  )
-}
-
-function resolveUploadedImageUrl(
-  chunk: NovelChunkItem,
-  imagesMap?: Record<string, TextEmbeddedImage>
-): string | null {
-  const directUrl = getUploadedImageUrl(chunk.info)
-  if (directUrl) return directUrl
-
-  if (!chunk.imageId || !imagesMap) return null
-  const id = chunk.imageId
-  const imgObj =
-    imagesMap[id] ||
-    (imagesMap as any)[Number(id)] ||
-    Object.values(imagesMap).find(
-      (img: any) =>
-        img?.novelImageId === id ||
-        img?.id === id ||
-        String(img?.novelImageId) === String(id) ||
-        String(img?.id) === String(id)
-    )
-  return getUploadedImageUrl(imgObj)
 }
 
 export function NovelReaderEngine(props: NovelReaderEngineProps) {
@@ -442,11 +361,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
     const ctrl = controllerRef.current
     if (!ctrl || chunks.length === 0) return
 
-    const html = (
-      settings.layoutDirection === "vertical"
-        ? buildVerticalImmersiveHtml
-        : buildHorizontalImmersiveHtml
-    )({
+    const html = buildImmersiveHtml({
       chunks,
       settings,
       initialChunkId: currentChunkIdRef.current,

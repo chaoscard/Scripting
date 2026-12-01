@@ -2,15 +2,12 @@ import {
   Button,
   type Color,
   Device,
-  Divider,
-  Group,
   HStack,
   Image,
   Menu,
   NavigationStack,
   ProgressView,
   Rectangle,
-  ScrollView,
   Spacer,
   Text,
   useCallback,
@@ -34,14 +31,11 @@ import {
   calculateLineSpacing,
   loadNovelReaderSettings,
   onNovelReaderSettingsChanged,
-  resolveFontName,
   type NovelReaderSettings,
 } from "../store/novelReaderSettings"
-import type { AmbientAlgorithm } from "../store/settings"
-import type { IllustAmbientPalette } from "../image/colorExtractor"
 import { getNovelProgress, recordNovelProgress } from "../store/novelProgress"
 import { NovelTypographySheet } from "./NovelTypographySheet"
-import type { PixivIllustration, PixivNovel, PixivNovelDetail, TextEmbeddedImage } from "../types"
+import type { PixivNovel, PixivNovelDetail, TextEmbeddedImage } from "../types"
 import {
   escapeHtml,
   formatPixivRubyText,
@@ -59,6 +53,11 @@ import { getCachedNovel, cacheNovel } from "../store/novelCache"
 import { recordNovelHistory } from "../store/history"
 import { useSeriesEpisodeNav, type SeriesEpisodeNavState } from "./SeriesEpisodePager"
 import { triggerHaptic } from "../platform/haptics"
+import {
+  getLocalImageDataUrl,
+  resolveFontFamily,
+  resolveUploadedImageUrl,
+} from "./novelReaderShared"
 
 function isVirtualNode(v: unknown): v is VirtualNode {
   return !!v && typeof v === "object" && ("render" in v || "isInternal" in v || "props" in v)
@@ -138,85 +137,6 @@ function getUpSymbolDataUrl(tint: string): string {
 
 function getDownSymbolDataUrl(tint: string): string {
   return getSymbolDataUrl("chevron.down", tint)
-}
-
-function getLocalImageDataUrl(filePath: string): string | null {
-  try {
-    if (!FileManager.existsSync(filePath)) return null
-    const data = FileManager.readAsDataSync(filePath)
-    if (!data) return null
-    const lower = filePath.toLowerCase()
-    const mime = lower.endsWith(".png")
-      ? "image/png"
-      : lower.endsWith(".webp")
-      ? "image/webp"
-      : "image/jpeg"
-    return `data:${mime};base64,${data.toBase64String()}`
-  } catch {
-    return null
-  }
-}
-
-function getUploadedImageUrl(info?: TextEmbeddedImage): string | null {
-  if (!info) return null
-  return (
-    info.urls?.["1200x1200"] ||
-    info.urls?.original ||
-    info.urls?.["480mw"] ||
-    (info as any)?.urls?.large ||
-    (info as any)?.urls?.medium ||
-    (info as any)?.url ||
-    null
-  )
-}
-
-function resolveUploadedImageUrl(
-  chunk: NovelChunkItem,
-  imagesMap?: Record<string, TextEmbeddedImage>
-): string | null {
-  const directUrl = getUploadedImageUrl(chunk.info)
-  if (directUrl) return directUrl
-
-  if (!chunk.imageId || !imagesMap) return null
-  const id = chunk.imageId
-  const imgObj =
-    imagesMap[id] ||
-    (imagesMap as any)[Number(id)] ||
-    Object.values(imagesMap).find(
-      (img: any) =>
-        img?.novelImageId === id ||
-        img?.id === id ||
-        String(img?.novelImageId) === String(id) ||
-        String(img?.id) === String(id)
-    )
-
-  return getUploadedImageUrl(imgObj)
-}
-
-function resolveFontFamily(settings: NovelReaderSettings): string {
-  if (settings.fontId === "songti") {
-    return "ui-serif, 'Songti SC', 'Source Han Serif SC', serif"
-  }
-  if (settings.fontId === "kaiti") {
-    return "'Kaiti SC', 'STKaiti', serif"
-  }
-  if (settings.fontId === "yuanti") {
-    return "'Yuanti SC', 'STYuan', sans-serif"
-  }
-  if (settings.fontId === "hiragino_mincho") {
-    return "'Hiragino Mincho ProN', 'HiraMinProN-W3', serif"
-  }
-  if (settings.fontId === "hiragino_maru") {
-    return "'Hiragino Maru Gothic ProN', 'HiraMaruProN-W4', sans-serif"
-  }
-  if (settings.fontId === "hiragino_sans") {
-    return "'Hiragino Sans', 'Hiragino Kaku Gothic ProN', sans-serif"
-  }
-  const fontName = resolveFontName(settings.fontId, settings.customFontPostscriptName)
-  if (fontName) {
-    return `"${fontName}", -apple-system, BlinkMacSystemFont, sans-serif`
-  }
-  return "-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif"
 }
 
 const THEME_CSS_VARS = `
@@ -1816,7 +1736,7 @@ ${extraCss ?? ""}
 /**
  * 统一排版调度引擎：根据 settings.layoutDirection 分发横向流式排版或竖向文库本直书排版
  */
-function buildImmersiveHtml(options: BuildHtmlOptions): string {
+export function buildImmersiveHtml(options: BuildHtmlOptions): string {
   if (options.settings.layoutDirection === "vertical") {
     return buildVerticalImmersiveHtml(options)
   }
