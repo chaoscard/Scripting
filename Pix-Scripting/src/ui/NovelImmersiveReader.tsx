@@ -1207,8 +1207,9 @@ ${THEME_CSS_VARS}
     -webkit-overflow-scrolling: touch;
     writing-mode: vertical-rl;
     -webkit-writing-mode: vertical-rl;
-    text-orientation: upright;
-    -webkit-text-orientation: upright;
+    /* mixed：CJK 标点改用竖排字形（…… 竖排、—— 竖线、括号竖形），拉丁字母与数字旋转 90°；upright 会把它们强行直立、方向全错 */
+    text-orientation: mixed;
+    -webkit-text-orientation: mixed;
     font-family: ${fontFamily};
     font-size: ${settings.fontSize}px;
     font-weight: ${fontWeight};
@@ -1503,8 +1504,8 @@ ${THEME_CSS_VARS}
   .nav-series-title-vertical {
     writing-mode: vertical-rl;
     -webkit-writing-mode: vertical-rl;
-    text-orientation: upright;
-    -webkit-text-orientation: upright;
+    text-orientation: mixed;
+    -webkit-text-orientation: mixed;
     font-size: 1.08em;
     font-weight: 600;
     line-height: 1.35;
