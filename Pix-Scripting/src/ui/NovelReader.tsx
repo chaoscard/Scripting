@@ -123,6 +123,8 @@ function tryParseInlineTag(src: string, start: number, depth: number): InlineTag
       const label = parts[0].trim()
       const url = parts.slice(1).join(">").trim()
       if (!label || !url) return null
+      // 官方要求链接必须带协议（`example.com` 不认）；不满足就整段原样显示
+      if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(url)) return null
       return { token: { kind: "link", label, url }, next }
     }
 
@@ -146,6 +148,42 @@ function tryParseInlineTag(src: string, start: number, depth: number): InlineTag
   return {
     token: { kind: "style", style, children: inner.tokens },
     next: inner.next + closers,
+  }
+}
+
+/** 老作品的传统记法：只认官方置换示例里的两种——《《文本》》→ 着重号、｜基准《假名》→ 注音 */
+interface LegacyAngleParseResult {
+  token: NovelInlineToken
+  next: number
+}
+
+/** `｜基准《假名》`：竖线明确指定基准，基准可含任意字符 */
+function parsePipeRuby(src: string, start: number): { token: NovelInlineToken; next: number } | null {
+  const open = src.indexOf("《", start + 1)
+  if (open < 0) return null
+  const close = src.indexOf("》", open + 1)
+  if (close < 0) return null
+  const base = src.slice(start + 1, open).trim()
+  const ruby = src.slice(open + 1, close).trim()
+  if (!base || !ruby) return null
+  if (/[\r\n]/.test(base)) return null
+  return { token: { kind: "ruby", base, ruby }, next: close + 1 }
+}
+
+/** `《《文本》》` → 着重号（官方置换的第两种记法） */
+function parseAngleMarkup(src: string, start: number): LegacyAngleParseResult | null {
+  if (src[start + 1] !== "《") return null
+  const close = src.indexOf("》》", start + 2)
+  if (close < 0) return null
+  const inner = src.slice(start + 2, close)
+  if (!inner) return null
+  return {
+    token: {
+      kind: "emphasis",
+      mark: DEFAULT_EMPHASIS_MARK,
+      children: parseInlineTokens(inner).tokens,
+    },
+    next: close + 2,
   }
 }
 
@@ -179,6 +217,27 @@ export function parseInlineTokens(
 
     if (ch === "[" || ch === "［") {
       const parsed = tryParseInlineTag(src, i, depth)
+      if (parsed) {
+        flushText()
+        tokens.push(parsed.token)
+        i = parsed.next
+        continue
+      }
+    }
+
+    // 老作品的传统记法（未置换为特殊标签的《》写作）
+    if (ch === "｜" || ch === "|") {
+      const parsed = parsePipeRuby(src, i)
+      if (parsed) {
+        flushText()
+        tokens.push(parsed.token)
+        i = parsed.next
+        continue
+      }
+    }
+
+    if (ch === "《") {
+      const parsed = parseAngleMarkup(src, i)
       if (parsed) {
         flushText()
         tokens.push(parsed.token)
