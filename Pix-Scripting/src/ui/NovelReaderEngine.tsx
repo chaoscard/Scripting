@@ -6,7 +6,7 @@ import {
   useState,
   WebView,
 } from "scripting"
-import { useEffectiveIsDark } from "./Hooks"
+import { useEffectiveIsDark, useLayoutMetrics } from "./Hooks"
 import { generateAmbientBackgroundCss } from "./ambient"
 import {
   calculateLineSpacing,
@@ -244,6 +244,34 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
   const layoutDirectionRef = useRef(settings.layoutDirection)
   layoutDirectionRef.current = settings.layoutDirection
 
+  // 转屏 / 分栏拖拽后，WebView 宽度一变，文字会重排、总高度也变，
+  // 而 scrollTop 是像素值，对应的内容已经换了。这里在重排稳定后
+  // 把位置拉回当前块（与 1.8.4 的“尺寸突变后重锚定”同一意图）。
+  const layout = useLayoutMetrics()
+  const lastLayoutWidthRef = useRef(layout.width)
+  const lastLandscapeRef = useRef(layout.isLandscape)
+
+  useEffect(() => {
+    const widthChanged = Math.abs(layout.width - lastLayoutWidthRef.current) > 2
+    const orientationChanged = layout.isLandscape !== lastLandscapeRef.current
+    lastLayoutWidthRef.current = layout.width
+    lastLandscapeRef.current = layout.isLandscape
+    if (!widthChanged && !orientationChanged) return
+
+    const ctrl = controllerRef.current
+    if (!ctrl || readyGenerationRef.current === 0) return
+
+    const run = () => {
+      void ctrl
+        .evaluateJavaScript(`if (window.__novelRealign) window.__novelRealign();`)
+        .catch(() => {})
+    }
+    const timers = [180, 420, 800].map((delay) => setTimeout(run, delay))
+    return () => {
+      for (const timer of timers) clearTimeout(timer)
+    }
+  }, [layout.width, layout.isLandscape])
+
   const applyContentPadding = useCallback(() => {
     const ctrl = controllerRef.current
     if (!ctrl) return
@@ -259,6 +287,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
         ${typeof top === "number" ? `el.style.paddingTop = "${Math.round(top)}px";` : ""}
         ${typeof bottom === "number" ? `el.style.paddingBottom = "${Math.round(bottom)}px";` : ""}
       }
+      if (window.__novelRealign) window.__novelRealign();
     `
     void ctrl.evaluateJavaScript(script).catch(() => {})
   }, [])
@@ -271,8 +300,9 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
     const ctrl = controllerRef.current
     if (!ctrl) return
     const script = `
+      if (window.__novelSuppressProgress) window.__novelSuppressProgress(600);
       var el = document.getElementById(${JSON.stringify(chunkId)});
-      if (el) el.scrollIntoView({ inline: 'start', block: 'start', behavior: 'smooth' });
+      if (el) el.scrollIntoView({ inline: 'start', block: 'start', behavior: 'instant' });
     `
     void ctrl.evaluateJavaScript(script).catch(() => {})
   }, [])
@@ -290,9 +320,9 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
         const page = typeof data.page === "number" ? data.page : 1
         const chunkId =
           typeof data.chunkId === "string" ? data.chunkId : undefined
-        if (chunkId) currentChunkIdRef.current = chunkId
+        currentChunkIdRef.current = chunkId ?? null
         currentPageRef.current = page
-        if (chunkId) recordNovelProgress(novelId, page, chunkId)
+        recordNovelProgress(novelId, page, chunkId)
         onProgressChangeRef.current?.(page, chunkId)
       })
       .catch(() => {})
@@ -439,12 +469,17 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
       settings.fontSize
     ).toFixed(2)
 
-    const script = `if (window.applyTypography) { window.applyTypography(${JSON.stringify({
-      fontFamily,
-      fontSize: settings.fontSize,
-      fontWeight,
-      lineHeight,
-    })}); }`
+    const script = `
+      if (window.applyTypography) {
+        window.applyTypography(${JSON.stringify({
+          fontFamily,
+          fontSize: settings.fontSize,
+          fontWeight,
+          lineHeight,
+        })});
+      }
+      setTimeout(function() { if (window.__novelRealign) window.__novelRealign(); }, 120);
+    `
     void ctrl.evaluateJavaScript(script).catch(() => {})
   }, [settings])
 

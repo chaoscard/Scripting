@@ -828,14 +828,23 @@ ${extraCss ?? ""}
     function flushPendingImages() {
       if (!window.pendingImages) return;
       var keys = Object.keys(window.pendingImages);
+      var applied = 0;
       for (var i = 0; i < keys.length; i++) {
         var k = keys[i];
         if (window.pendingImages[k]) {
           var success = applyImageToDom(k, window.pendingImages[k]);
           if (success) {
+            applied++;
             delete window.pendingImages[k];
           }
         }
+      }
+      if (applied === 0) return;
+      // 插图回填会改变高度，先把位置拉回当前块再采样
+      if (!isRestoring && window.__novelRealign) {
+        window.__novelRealign();
+      } else {
+        scheduleSample(200);
       }
     }
 
@@ -875,27 +884,44 @@ ${extraCss ?? ""}
     setTimeout(checkPlaceholders, 1000);
     setTimeout(checkPlaceholders, 2500);
 
-    function restoreProgress(chunkId) {
-      var target = chunkId || targetChunkId;
-      if (target && target !== "novel-top-anchor") {
-        var el = document.getElementById(target);
-        if (el) {
-          try {
-            el.scrollIntoView({ block: "start", behavior: "instant" });
-            return true;
-          } catch(e) {
-            el.scrollIntoView(true);
-            return true;
-          }
-        }
+    var RESTORE_ATTEMPTS = [30, 80, 160, 300, 550, 900, 1400, 2000];
+    var RESTORE_UNLOCK_MS = 2200;
+
+    function resolveRestoreTarget() {
+      if (targetChunkId && /^chunk-[0-9]+$/.test(targetChunkId)) return targetChunkId;
+      if (typeof targetPage === "number" && targetPage > 1) return "page-" + targetPage;
+      return null;
+    }
+
+    // scrollIntoView 在不同 WebKit 版本 / 嵌套滚动容器下并不总是可靠，
+    // 这里用几何差值把它拉回视口顶部（幂等，可随重试收敛）。
+    function alignToChunk(el) {
+      var delta = el.getBoundingClientRect().top;
+      if (Math.abs(delta) > 2) {
+        window.scrollBy(0, delta);
       }
-      return false;
+    }
+
+    function restoreProgress() {
+      if (restoreAborted) return false;
+      var target = resolveRestoreTarget();
+      if (!target) return false;
+      var el = document.getElementById(target);
+      if (!el) return false;
+      try {
+        el.scrollIntoView({ block: "start", inline: "start", behavior: "instant" });
+      } catch(e) {
+        try { el.scrollIntoView(true); } catch (e2) {}
+      }
+      alignToChunk(el);
+      return true;
     }
 
     var scrollStopTimer = null;
     var isScrolling = false;
 
     window.addEventListener("scroll", function() {
+      scheduleSample(120);
       if (!isScrolling) {
         isScrolling = true;
         if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onScrollState) {
@@ -932,47 +958,125 @@ ${extraCss ?? ""}
 
     var progressTimer = null;
     var lastReportedChunk = null;
+    var lastReportedPage = null;
+    var suppressProgress = false;
 
-    function initObserver() {
-      if (!window.IntersectionObserver) return;
-      var observer = new IntersectionObserver(function(entries) {
-        if (isRestoring) return;
-        var visibleEntries = entries.filter(function(entry) { return entry.isIntersecting; });
-        if (visibleEntries.length === 0) return;
-
-        var topEntry = visibleEntries[0];
-        var chunkId = topEntry.target.getAttribute("data-chunk-id");
-        var pageAttr = topEntry.target.getAttribute("data-page");
-        var page = pageAttr ? parseInt(pageAttr, 10) : 1;
-
-        if (chunkId && chunkId !== lastReportedChunk) {
-          lastReportedChunk = chunkId;
-          if (progressTimer) clearTimeout(progressTimer);
-          progressTimer = setTimeout(function() {
-            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onProgressChange) {
-              window.webkit.messageHandlers.onProgressChange.postMessage({ page: page, chunkId: chunkId });
-            }
-          }, 100);
-        }
-      }, {
-        root: null,
-        rootMargin: "-15% 0px -60% 0px",
-        threshold: 0
-      });
-
-      var chunks = document.querySelectorAll(".novel-chunk");
-      for (var i = 0; i < chunks.length; i++) {
-        observer.observe(chunks[i]);
+    function postProgress(chunkId, page) {
+      var normalizedChunk = chunkId || null;
+      var normalizedPage = typeof page === "number" && page > 0 ? page : 1;
+      if (normalizedChunk === lastReportedChunk && normalizedPage === lastReportedPage) return;
+      lastReportedChunk = normalizedChunk;
+      lastReportedPage = normalizedPage;
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onProgressChange) {
+        window.webkit.messageHandlers.onProgressChange.postMessage({
+          page: normalizedPage,
+          chunkId: normalizedChunk
+        });
       }
     }
 
-    window.addEventListener("DOMContentLoaded", function() {
-      restoreProgress(targetChunkId);
+    // 记录口径：只认正文文字块（chunk-N）。视口顶部所在的块视为当前块，
+    // 分页线 / 插图 / 顶部锚点一律不作为锚点；页码取当前块的 data-page。
+    function sampleProgress() {
+      if (isRestoring || suppressProgress) return;
+      var nodes = document.querySelectorAll('[data-chunk-id^="chunk-"]');
+      if (nodes.length === 0) return;
+
+      if (nodes[0].getBoundingClientRect().top >= 2) {
+        // 只有用户主动滚到顶部才清进度；布局位移/程序滚动不算
+        if (!userTouched) return;
+        postProgress(null, 1);
+        return;
+      }
+
+      var current = null;
+      for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i].getBoundingClientRect().bottom > 2) {
+          current = nodes[i];
+          break;
+        }
+      }
+      if (!current) return;
+
+      var chunkId = current.getAttribute("data-chunk-id");
+      var pageAttr = current.getAttribute("data-page");
+      var page = pageAttr ? parseInt(pageAttr, 10) : 1;
+      postProgress(chunkId, page);
+    }
+
+    function scheduleSample(delay) {
+      if (progressTimer) clearTimeout(progressTimer);
+      progressTimer = setTimeout(function() {
+        progressTimer = null;
+        sampleProgress();
+      }, typeof delay === "number" ? delay : 120);
+    }
+
+    function currentAnchorId() {
+      if (lastReportedChunk) return lastReportedChunk;
+      return resolveRestoreTarget();
+    }
+
+    // 转屏 / 分栏宽度变化 / 图片撑高后，把位置拉回当前块。
+    // 这是 1.8.4「尺寸突变后重锚定」在 Web 端的等价物。
+    window.__novelRealign = function() {
+      if (isRestoring) return;
+      var target = currentAnchorId();
+      if (!target) {
+        if (typeof scrollToNovelStart === "function") scrollToNovelStart();
+        return;
+      }
+      var el = document.getElementById(target);
+      if (!el) return;
+      suppressProgress = true;
+      var doAlign = function() {
+        try {
+          el.scrollIntoView({ block: "start", inline: "start", behavior: "instant" });
+        } catch (e) {}
+      };
+      doAlign();
+      setTimeout(doAlign, 150);
       setTimeout(function() {
-        restoreProgress(targetChunkId);
+        doAlign();
+        suppressProgress = false;
+        scheduleSample(200);
+      }, 500);
+    };
+
+    window.__novelSuppressProgress = function(ms) {
+      suppressProgress = true;
+      setTimeout(function() {
+        suppressProgress = false;
+        scheduleSample(120);
+      }, typeof ms === "number" ? ms : 600);
+    };
+
+    var restoreAborted = false;
+    var userTouched = false;
+    var touchResetTimer = null;
+    document.addEventListener("touchstart", function() {
+      restoreAborted = true;
+      isRestoring = false;
+    }, { passive: true, once: true });
+    document.addEventListener("touchstart", function() {
+      userTouched = true;
+      if (touchResetTimer) clearTimeout(touchResetTimer);
+    }, { passive: true });
+    document.addEventListener("touchend", function() {
+      if (touchResetTimer) clearTimeout(touchResetTimer);
+      touchResetTimer = setTimeout(function() { userTouched = false; }, 1200);
+    }, { passive: true });
+
+    window.addEventListener("DOMContentLoaded", function() {
+      restoreProgress();
+      for (var i = 0; i < RESTORE_ATTEMPTS.length; i++) {
+        setTimeout(restoreProgress, RESTORE_ATTEMPTS[i]);
+      }
+      setTimeout(function() {
+        restoreProgress();
         isRestoring = false;
-        initObserver();
-      }, 250);
+        sampleProgress();
+      }, RESTORE_UNLOCK_MS);
     });
   ${extraJs ?? ""}
   </script>
@@ -1551,6 +1655,8 @@ ${extraCss ?? ""}
     var targetChunkId = ${safeInitialChunk};
     var targetPage = ${safeInitialPage};
     var isRestoring = true;
+    var RESTORE_ATTEMPTS = [30, 80, 160, 300, 550, 900, 1400, 2000];
+    var RESTORE_UNLOCK_MS = 2200;
 
     window.updateAmbientBackground = function(bgCss, enabled) {
       var layer = document.getElementById("ambient-bg-layer");
@@ -1658,14 +1764,23 @@ ${extraCss ?? ""}
     function flushPendingImages() {
       if (!window.pendingImages) return;
       var keys = Object.keys(window.pendingImages);
+      var applied = 0;
       for (var i = 0; i < keys.length; i++) {
         var k = keys[i];
         if (window.pendingImages[k]) {
           var success = applyImageToDom(k, window.pendingImages[k]);
           if (success) {
+            applied++;
             delete window.pendingImages[k];
           }
         }
+      }
+      if (applied === 0) return;
+      // 插图回填会改变高度，先把位置拉回当前块再采样
+      if (!isRestoring && window.__novelRealign) {
+        window.__novelRealign();
+      } else {
+        scheduleSample(200);
       }
     }
 
@@ -1707,15 +1822,23 @@ ${extraCss ?? ""}
 
     function scrollToNovelStart() {
       var container = document.querySelector(".vertical-container");
-      if (container) {
-        var maxScroll = Math.max(container.scrollWidth, 1000000);
-        container.scrollLeft = maxScroll;
-      }
+      if (!container) return;
+      // 布局未撑开时不要动，否则会被 clamp 到 0（可能是末尾）
+      if (container.scrollWidth <= container.clientWidth + 1) return;
+      var maxScroll = Math.max(container.scrollWidth, 1000000);
+      container.scrollLeft = maxScroll;
     }
 
-    function restoreProgress(chunkId) {
-      var target = chunkId || targetChunkId;
-      if (target && target !== "novel-top-anchor") {
+    function resolveRestoreTarget() {
+      if (targetChunkId && /^chunk-[0-9]+$/.test(targetChunkId)) return targetChunkId;
+      if (typeof targetPage === "number" && targetPage > 1) return "page-" + targetPage;
+      return null;
+    }
+
+    function restoreProgress() {
+      if (restoreAborted) return false;
+      var target = resolveRestoreTarget();
+      if (target) {
         var el = document.getElementById(target);
         if (el) {
           try {
@@ -1738,6 +1861,7 @@ ${extraCss ?? ""}
     var scrollTarget = containerEl || window;
 
     scrollTarget.addEventListener("scroll", function() {
+      scheduleSample(120);
       if (!isScrolling) {
         isScrolling = true;
         if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onScrollState) {
@@ -1774,47 +1898,131 @@ ${extraCss ?? ""}
 
     var progressTimer = null;
     var lastReportedChunk = null;
+    var lastReportedPage = null;
+    var suppressProgress = false;
 
-    function initObserver() {
-      if (!window.IntersectionObserver) return;
-      var observer = new IntersectionObserver(function(entries) {
-        if (isRestoring) return;
-        var visibleEntries = entries.filter(function(entry) { return entry.isIntersecting; });
-        if (visibleEntries.length === 0) return;
-
-        var rightEntry = visibleEntries[0];
-        var chunkId = rightEntry.target.getAttribute("data-chunk-id");
-        var pageAttr = rightEntry.target.getAttribute("data-page");
-        var page = pageAttr ? parseInt(pageAttr, 10) : 1;
-
-        if (chunkId && chunkId !== lastReportedChunk) {
-          lastReportedChunk = chunkId;
-          if (progressTimer) clearTimeout(progressTimer);
-          progressTimer = setTimeout(function() {
-            if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onProgressChange) {
-              window.webkit.messageHandlers.onProgressChange.postMessage({ page: page, chunkId: chunkId });
-            }
-          }, 100);
-        }
-      }, {
-        root: null,
-        rootMargin: "0px -15% 0px -50%",
-        threshold: 0
-      });
-
-      var chunks = document.querySelectorAll(".novel-chunk");
-      for (var i = 0; i < chunks.length; i++) {
-        observer.observe(chunks[i]);
+    function postProgress(chunkId, page) {
+      var normalizedChunk = chunkId || null;
+      var normalizedPage = typeof page === "number" && page > 0 ? page : 1;
+      if (normalizedChunk === lastReportedChunk && normalizedPage === lastReportedPage) return;
+      lastReportedChunk = normalizedChunk;
+      lastReportedPage = normalizedPage;
+      if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onProgressChange) {
+        window.webkit.messageHandlers.onProgressChange.postMessage({
+          page: normalizedPage,
+          chunkId: normalizedChunk
+        });
       }
     }
 
-    window.addEventListener("DOMContentLoaded", function() {
-      restoreProgress(targetChunkId);
+    // 记录口径：只认正文文字块（chunk-N）。竖排自右向左，
+    // 视口右边界处的块视为当前块；页码取该块的 data-page。
+    function sampleProgress() {
+      if (isRestoring || suppressProgress) return;
+      var nodes = document.querySelectorAll('[data-chunk-id^="chunk-"]');
+      if (nodes.length === 0) return;
+
+      var container = document.querySelector(".vertical-container");
+      if (container) {
+        var maxScroll = Math.max(container.scrollWidth - container.clientWidth, 0);
+        var atStart = Math.abs(container.scrollLeft) <= 8 || container.scrollLeft >= maxScroll - 8;
+        if (atStart) {
+          // 只有用户主动滚到文首才清进度
+          if (!userTouched) return;
+          postProgress(null, 1);
+          return;
+        }
+      }
+
+      var viewportRight = window.innerWidth;
+      var current = null;
+      for (var i = 0; i < nodes.length; i++) {
+        if (nodes[i].getBoundingClientRect().left < viewportRight - 2) {
+          current = nodes[i];
+          break;
+        }
+      }
+      if (!current) return;
+
+      var chunkId = current.getAttribute("data-chunk-id");
+      var pageAttr = current.getAttribute("data-page");
+      var page = pageAttr ? parseInt(pageAttr, 10) : 1;
+      postProgress(chunkId, page);
+    }
+
+    function scheduleSample(delay) {
+      if (progressTimer) clearTimeout(progressTimer);
+      progressTimer = setTimeout(function() {
+        progressTimer = null;
+        sampleProgress();
+      }, typeof delay === "number" ? delay : 120);
+    }
+
+    function currentAnchorId() {
+      if (lastReportedChunk) return lastReportedChunk;
+      return resolveRestoreTarget();
+    }
+
+    // 转屏 / 分栏宽度变化 / 图片撑高后，把位置拉回当前块。
+    // 这是 1.8.4「尺寸突变后重锚定」在 Web 端的等价物。
+    window.__novelRealign = function() {
+      if (isRestoring) return;
+      var target = currentAnchorId();
+      if (!target) {
+        if (typeof scrollToNovelStart === "function") scrollToNovelStart();
+        return;
+      }
+      var el = document.getElementById(target);
+      if (!el) return;
+      suppressProgress = true;
+      var doAlign = function() {
+        try {
+          el.scrollIntoView({ block: "start", inline: "start", behavior: "instant" });
+        } catch (e) {}
+      };
+      doAlign();
+      setTimeout(doAlign, 150);
       setTimeout(function() {
-        restoreProgress(targetChunkId);
+        doAlign();
+        suppressProgress = false;
+        scheduleSample(200);
+      }, 500);
+    };
+
+    window.__novelSuppressProgress = function(ms) {
+      suppressProgress = true;
+      setTimeout(function() {
+        suppressProgress = false;
+        scheduleSample(120);
+      }, typeof ms === "number" ? ms : 600);
+    };
+
+    var restoreAborted = false;
+    var userTouched = false;
+    var touchResetTimer = null;
+    document.addEventListener("touchstart", function() {
+      restoreAborted = true;
+      isRestoring = false;
+    }, { passive: true, once: true });
+    document.addEventListener("touchstart", function() {
+      userTouched = true;
+      if (touchResetTimer) clearTimeout(touchResetTimer);
+    }, { passive: true });
+    document.addEventListener("touchend", function() {
+      if (touchResetTimer) clearTimeout(touchResetTimer);
+      touchResetTimer = setTimeout(function() { userTouched = false; }, 1200);
+    }, { passive: true });
+
+    window.addEventListener("DOMContentLoaded", function() {
+      restoreProgress();
+      for (var i = 0; i < RESTORE_ATTEMPTS.length; i++) {
+        setTimeout(restoreProgress, RESTORE_ATTEMPTS[i]);
+      }
+      setTimeout(function() {
+        restoreProgress();
         isRestoring = false;
-        initObserver();
-      }, 250);
+        sampleProgress();
+      }, RESTORE_UNLOCK_MS);
     });
   ${extraJs ?? ""}
   </script>
@@ -2163,15 +2371,13 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
       if (!data) return
       const page = typeof data.page === "number" ? data.page : 1
       const chunkId = typeof data.chunkId === "string" ? data.chunkId : undefined
-      if (chunkId) {
-        currentChunkIdRef.current = chunkId
-      }
+      currentChunkIdRef.current = chunkId ?? null
       if (page !== currentPageRef.current) {
         triggerHaptic("selection")
         setCurrentPage(page)
       }
       const id = activeNovelIdRef.current
-      if (id && chunkId) {
+      if (id) {
         recordNovelProgress(id, page, chunkId)
       }
     }).catch(() => {})

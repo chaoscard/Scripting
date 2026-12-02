@@ -1292,9 +1292,7 @@ export function NovelDetailView(props: { novelID: number }) {
             text={text}
             textEmbeddedImages={textEmbeddedImages}
             initialChunkId={
-              lastRecordedChunkRef.current ??
-              getNovelProgress(novelID)?.chunkId ??
-              undefined
+              getNovelProgress(novelID)?.chunkId ?? undefined
             }
             initialPage={currentPage}
             seriesID={resolvedSeriesID}
@@ -1317,6 +1315,8 @@ export function NovelDetailView(props: { novelID: number }) {
               }
               if (chunkId) {
                 lastRecordedChunkRef.current = chunkId
+              } else {
+                lastRecordedChunkRef.current = null
               }
             }}
             onReady={handleReaderReady}
@@ -1450,7 +1450,7 @@ export function NovelDetailView(props: { novelID: number }) {
               textEmbeddedImages={textEmbeddedImages}
               markerPage={markerPage}
               currentPage={currentPage}
-              initialChunkId={lastRecordedChunkRef.current ?? undefined}
+              initialChunkId={getNovelProgress(novelID)?.chunkId ?? undefined}
               seriesID={resolvedSeriesID}
               seriesTitle={resolvedSeriesTitle}
               seriesPrev={current.series_prev}
@@ -1465,8 +1465,8 @@ export function NovelDetailView(props: { novelID: number }) {
                 if (page && page !== currentPageRef.current) {
                   setCurrentPage(page)
                 }
+                lastRecordedChunkRef.current = lastChunkId ?? null
                 if (lastChunkId) {
-                  lastRecordedChunkRef.current = lastChunkId
                   // 回到详情页后把正文引擎滚回退出时的分块（引擎内部 scrollIntoView）
                   setJumpTarget({ id: lastChunkId, nonce: Date.now() })
                 }
