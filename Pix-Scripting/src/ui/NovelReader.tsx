@@ -10,74 +10,237 @@ export function escapeHtml(text: string): string {
     .replace(/'/g, "&#39;")
 }
 
-/**
- * 将 Pixiv 小说注音 [[rb: 汉字 > 假名]] 转换为标准文本 汉字(假名)
- * 并忽略剥离 [b: 加粗文本]、［b: 加粗文本］等标记为纯文本
- */
-export function formatPixivRubyText(rawText: string): string {
-  if (!rawText) return ""
-  let text = rawText
-  if (text.includes("[[rb:")) {
-    text = text.replace(
-      /\[\[rb:\s*([^\r\n>]+?)\s*(?:>|&gt;)\s*([^\r\n\]]+?)\s*\]\]/g,
-      (_, kanji: string, ruby: string) => `${kanji.trim()}(${ruby.trim()})`
-    )
+/** pixiv 行内包裹式样式：加粗 / 斜体（官方帮助 235584168 只列了这两种） */
+export type NovelInlineStyle = "bold" | "italic"
+
+export type NovelInlineToken =
+  | { kind: "text"; text: string }
+  | { kind: "style"; style: NovelInlineStyle; children: NovelInlineToken[] }
+  /** 着重号：[[emphasismark:文本>・]]，符号由标记自带 */
+  | { kind: "emphasis"; mark: string; children: NovelInlineToken[] }
+  | { kind: "ruby"; base: string; ruby: string }
+  | { kind: "link"; label: string; url: string }
+
+// 标记头：1~2 个方括号（半角/全角）+ 标记名 + 冒号（半角/全角）。
+// 官方标签名只有这五个：rb / jumpuri / emphasismark / b / i
+// pixiv 同时接受 [b:x] 与 [[b:x]]，所以开括号层数要记下来，关闭时按同层数消费。
+const INLINE_TAG_RE = /^(\[{1,2})\s*(rb|jumpuri|emphasismark|b|i)\s*[:：]/i
+
+const INLINE_STYLE_MAP: Record<string, NovelInlineStyle> = {
+  b: "bold",
+  i: "italic",
+}
+
+/** 着重号默认符号：标记里没写 `>符号` 时用它 */
+const DEFAULT_EMPHASIS_MARK = "・"
+
+const MAX_INLINE_DEPTH = 12
+
+interface InlineTagParseResult {
+  token: NovelInlineToken
+  next: number
+}
+
+/** 统计 index 处连续出现的结束括号数量（最多 max 个） */
+function countInlineClosers(src: string, index: number, max: number): number {
+  let count = 0
+  while (count < max) {
+    const ch = src[index + count]
+    if (ch !== "]") break
+    count += 1
   }
-  // 忽略并剥离 [b: ...]、［b: ...］、[[b: ...]]、［［b: ...］］（支持全角括号与冒号）
-  text = text.replace(
-    /(?:\[{1,2}|［{1,2})[bB]\s*[:：]\s*((?:\[\[rb:[^\r\n]+?\]\]|[^\]］\r\n])+?)(?:\]{1,2}|］{1,2})/g,
-    "$1"
-  )
-  return text
+  return count
+}
+
+/** 自闭合标记（rb / jumpuri）的内容里没有嵌套标记，取最近的结束括号即可 */
+function findInlineClose(src: string, from: number): number {
+  for (let i = from; i < src.length; i++) {
+    const ch = src[i]
+    if (ch === "]") return i
+  }
+  return -1
+}
+
+/** CSS 字符串字面量（着重号符号要放进 --em-mark） */
+function cssQuotedString(value: string): string {
+  const escaped = value.replace(/\\/g, "\\\\").replace(/'/g, "\\'").replace(/"/g, '\\"')
+  return `'${escaped}'`
 }
 
 /**
- * 将 Pixiv 小说注音与 jumpuri 链接转换为 HTML 标签，并忽略剥离 [b:...] 加粗标记
+ * `[[emphasismark:文本>・]]` 的第二个参数是着重号字符。
+ * 文本部分允许嵌套标记，所以先递归解析，再从末尾的 text token 里析出 `>符号`。
  */
-export function formatPixivRubyToHtml(rawText: string): string {
-  if (!rawText) return ""
-  // 1. 处理 [[jumpuri: 标题 > url]]
-  let textWithLinks = rawText
-  if (textWithLinks.includes("[[jumpuri:")) {
-    textWithLinks = textWithLinks.replace(
-      /\[\[jumpuri:\s*([^\r\n>]+?)\s*(?:>|&gt;)\s*([^\r\n\]]+?)\s*\]\]/gi,
-      (_, title: string, url: string) => {
-        const safeUrl = url.trim()
-        const safeTitle = title.trim()
-        return `___JUMPURI___${encodeURIComponent(safeUrl)}___${encodeURIComponent(safeTitle)}___`
-      }
-    )
+function splitEmphasisMark(tokens: NovelInlineToken[]): {
+  children: NovelInlineToken[]
+  mark: string
+} {
+  for (let i = tokens.length - 1; i >= 0; i--) {
+    const token = tokens[i]
+    if (token.kind !== "text") continue
+    const matched = token.text.match(/(?:>|&gt;)\s*([\s\S]{1,2})\s*$/)
+    if (!matched || matched.index === undefined) break
+    const mark = matched[1].trim() || DEFAULT_EMPHASIS_MARK
+    const rest = token.text.slice(0, matched.index)
+    const children = tokens.slice()
+    if (rest) children[i] = { kind: "text", text: rest }
+    else children.splice(i, 1)
+    return { children, mark }
+  }
+  return { children: tokens, mark: DEFAULT_EMPHASIS_MARK }
+}
+
+function tryParseInlineTag(src: string, start: number, depth: number): InlineTagParseResult | null {
+  if (depth > MAX_INLINE_DEPTH) return null
+  const head = src.slice(start).match(INLINE_TAG_RE)
+  if (!head) return null
+
+  const name = head[2].toLowerCase()
+  const openLen = head[1].length >= 2 ? 2 : 1
+  const contentStart = start + head[0].length
+  const style = INLINE_STYLE_MAP[name]
+
+  // ---- 自闭合标记：内容是一段扁平文本 ----
+  if (!style && name !== "emphasismark") {
+    const closeIndex = findInlineClose(src, contentStart)
+    if (closeIndex < 0) return null
+    const content = src.slice(contentStart, closeIndex).trim()
+    const next = closeIndex + Math.max(1, countInlineClosers(src, closeIndex, openLen))
+    if (!content) return null
+
+    if (name === "rb") {
+      const parts = content.split(/(?:>|&gt;)/)
+      if (parts.length < 2) return null
+      const base = parts[0].trim()
+      const ruby = parts.slice(1).join(">").trim()
+      if (!base || !ruby) return null
+      return { token: { kind: "ruby", base, ruby }, next }
+    }
+
+    if (name === "jumpuri") {
+      const parts = content.split(/(?:>|&gt;)/)
+      if (parts.length < 2) return null
+      const label = parts[0].trim()
+      const url = parts.slice(1).join(">").trim()
+      if (!label || !url) return null
+      return { token: { kind: "link", label, url }, next }
+    }
+
+    return null
   }
 
-  // 2. 忽略并剥离 [b: ...]、［b: ...］等加粗语法标记为纯文本（不渲染 strong）
-  let processedText = textWithLinks.replace(
-    /(?:\[{1,2}|［{1,2})[bB]\s*[:：]\s*((?:\[\[rb:[^\r\n]+?\]\]|[^\]］\r\n])+?)(?:\]{1,2}|］{1,2})/g,
-    "$1"
-  )
+  // ---- 可嵌套的样式 / 着重号 ----
+  const inner = parseInlineTokens(src, contentStart, depth + 1, true)
+  if (inner.next >= src.length) return null
+  const closers = countInlineClosers(src, inner.next, openLen)
+  if (closers === 0) return null
+  if (inner.tokens.length === 0) return null
 
-  // 3. 处理 [[rb: 汉字 > 假名]]
-  const parts = processedText.split(/(\[\[rb:\s*[^>\r\n]+?\s*(?:>|&gt;)\s*[^\]\r\n]+?\s*\]\])/g)
-  let html = parts
-    .map((part) => {
-      const match = part.match(/^\[\[rb:\s*([^>\r\n]+?)\s*(?:>|&gt;)\s*([^\]\r\n]+?)\s*\]\]$/)
-      if (match) {
-        return `<ruby>${escapeHtml(match[1].trim())}<rt>${escapeHtml(match[2].trim())}</rt></ruby>`
+  if (name === "emphasismark") {
+    const { children, mark } = splitEmphasisMark(inner.tokens)
+    if (children.length === 0) return null
+    return { token: { kind: "emphasis", mark, children }, next: inner.next + closers }
+  }
+
+  if (!style) return null
+  return {
+    token: { kind: "style", style, children: inner.tokens },
+    next: inner.next + closers,
+  }
+}
+
+/**
+ * 单趟扫描 pixiv 行内标记，产出 token 树。
+ * stopOnClose 为 true 时在结束括号处停下（不消费），交由调用方按开括号层数消费。
+ */
+export function parseInlineTokens(
+  src: string,
+  start = 0,
+  depth = 0,
+  stopOnClose = false
+): { tokens: NovelInlineToken[]; next: number } {
+  const tokens: NovelInlineToken[] = []
+  let buffer = ""
+  let i = start
+
+  const flushText = () => {
+    if (!buffer) return
+    tokens.push({ kind: "text", text: buffer })
+    buffer = ""
+  }
+
+  while (i < src.length) {
+    const ch = src[i]
+
+    if (stopOnClose && ch === "]") {
+      flushText()
+      return { tokens, next: i }
+    }
+
+    if (ch === "[" || ch === "［") {
+      const parsed = tryParseInlineTag(src, i, depth)
+      if (parsed) {
+        flushText()
+        tokens.push(parsed.token)
+        i = parsed.next
+        continue
       }
-      return escapeHtml(part)
+    }
+
+    buffer += ch
+    i += 1
+  }
+
+  flushText()
+  return { tokens, next: i }
+}
+
+/** token 树 → HTML（正文与章节标题用） */
+export function renderInlineHtml(tokens: NovelInlineToken[]): string {
+  return tokens
+    .map((token) => {
+      if (token.kind === "text") return escapeHtml(token.text)
+      if (token.kind === "style") {
+        const inner = renderInlineHtml(token.children)
+        return token.style === "bold" ? `<strong>${inner}</strong>` : `<em>${inner}</em>`
+      }
+      if (token.kind === "emphasis") {
+        // 着重号：符号由标记自带（・/﹅/○ 等），用 CSS 变量传给 text-emphasis；
+        // 用 span 而不是 em，避免浏览器默认斜体与着重号叠在一起
+        const mark = escapeHtml(cssQuotedString(token.mark))
+        return `<span class="novel-emphasis" style="--em-mark:${mark}">${renderInlineHtml(token.children)}</span>`
+      }
+      if (token.kind === "ruby") {
+        return `<ruby>${escapeHtml(token.base)}<rt>${escapeHtml(token.ruby)}</rt></ruby>`
+      }
+      return `<a class="novel-link" data-href="${escapeHtml(token.url)}">${escapeHtml(token.label)}</a>`
     })
     .join("")
+}
 
-  // 4. 还原 jumpuri 链接
-  html = html.replace(
-    /___JUMPURI___([^_]+)___([^_]+)___/g,
-    (_, encodedUrl: string, encodedTitle: string) => {
-      const url = decodeURIComponent(encodedUrl)
-      const title = decodeURIComponent(encodedTitle)
-      return `<a href="javascript:handleLinkClick(${JSON.stringify(url)})">${escapeHtml(title)}</a>`
-    }
-  )
+/** token 树 → 纯文本（目录菜单、EPUB、分享文案用） */
+export function renderInlineText(tokens: NovelInlineToken[]): string {
+  return tokens
+    .map((token) => {
+      if (token.kind === "text") return token.text
+      if (token.kind === "style") return renderInlineText(token.children)
+      if (token.kind === "emphasis") return renderInlineText(token.children)
+      if (token.kind === "ruby") return `${token.base}(${token.ruby})`
+      return token.label
+    })
+    .join("")
+}
 
-  return html
+/** 剥离全部行内标记后的纯文本（注音退化为「汉字(假名)」） */
+export function formatPixivRubyText(rawText: string): string {
+  if (!rawText) return ""
+  return renderInlineText(parseInlineTokens(rawText).tokens)
+}
+
+/** 行内标记 → HTML：ruby / 加粗 / 斜体 / 着重号 / 超链接 */
+export function formatPixivRubyToHtml(rawText: string): string {
+  if (!rawText) return ""
+  return renderInlineHtml(parseInlineTokens(rawText).tokens)
 }
 
 export type NovelChunkType =
@@ -147,27 +310,27 @@ type NovelTagMatch =
       page: number | undefined
     }
 
+// 官方 grammar 只认半角方括号，全角［］一律当普通文字
 function isNovelOpenBracket(ch: string): boolean {
-  return ch === "[" || ch === "［"
+  return ch === "["
 }
 
-function isNovelCloseBracket(ch: string): boolean {
-  return ch === "]" || ch === "］"
-}
-
-// 从标题起点找配对的结束括号，支持 [[rb:…]] 与 [b:…] 这类嵌套；找不到返回 -1。
-// 官方 grammar 里章标题是 `[chapter:` + inlineTokens + `]`，标题本身不允许裸括号，
-// 这里按括号配对取，能同时兼容 ruby 嵌套与「标题后紧跟正文」两种写法。
+// 官方 grammar 里章标题是 `[chapter:` + inlineTokens + `]`：
+// 已知行内标记（[[rb:…]] / [b:…] / [[jumpuri:…]] / [[emphasismark:…]]）整块跳过，
+// 其余的 `]` 就是标题结束；`[` 不是已知标记时当普通字符（`[chapter:第8章 [注] …` 会截断在第一个 `]`）。
 function findChapterTitleEnd(line: string, from: number): number {
-  let depth = 0
-  for (let i = from; i < line.length; i++) {
+  let i = from
+  while (i < line.length) {
     const ch = line[i]
-    if (isNovelOpenBracket(ch)) {
-      depth += 1
-    } else if (isNovelCloseBracket(ch)) {
-      if (depth === 0) return i
-      depth -= 1
+    if (ch === "]") return i
+    if (ch === "[") {
+      const parsed = tryParseInlineTag(line, i, 0)
+      if (parsed) {
+        i = parsed.next
+        continue
+      }
     }
+    i += 1
   }
   return -1
 }
@@ -181,13 +344,15 @@ function matchNovelTagAt(line: string, start: number): NovelTagMatch | null {
     return { kind: "newpage", start, end: start + m[0].length }
   }
 
-  m = rest.match(/^(?:\[|［)chapter\s*[:：]/i)
+  // 官方只认半角方括号：`［chapter:…］` 必须原样显示，不能被当成章节标记
+  m = rest.match(/^\[chapter\s*[:：]/i)
   if (m) {
     const titleStart = start + m[0].length
     const titleEnd = findChapterTitleEnd(line, titleStart)
     if (titleEnd >= 0) {
+      // 标题裁剪后为空（`[chapter:]` / `[chapter:   ]`）官方一律不认，整行原样显示；
+      // 解析层与目录必须同口径，不存在「解析出空章节但目录藏起来」的中间态
       const title = line.slice(titleStart, titleEnd).trim()
-      // 空标题不是合法章节标记（官方 grammar 要求标题至少有一个 inline token），按普通文本处理
       if (title) {
         return { kind: "chapter", start, end: titleEnd + 1, title }
       }
@@ -257,17 +422,12 @@ function pushNovelTag(
 
   if (tag.kind === "chapter") {
     state.chapterIndex += 1
-    // 剥离章节名内部可能嵌套的 [b:...]、［b:...］、[[b:...]]
-    const cleanTitle = tag.title
-      .replace(
-        /^(?:\[{1,2}|［{1,2})[bB]\s*[:：]\s*([\s\S]+?)(?:\]{1,2}|］{1,2})$/,
-        "$1"
-      )
-      .trim()
+    // 标题保留原始标记：正文里由 renderInlineHtml 渲染（ruby / 加粗），
+    // 目录菜单与 EPUB 走 formatPixivRubyText 退化为纯文本。
     state.items.push({
       type: "chapter",
       id: `chapter-${state.chapterIndex}`,
-      title: cleanTitle,
+      title: tag.title.trim(),
     })
     return
   }
@@ -282,18 +442,28 @@ function pushNovelTag(
   }
 
   if (tag.kind === "uploadedimage") {
-    const imageId = tag.imageId
+    // 写法是 [[uploadedimage: 990000-1]]：`-N` 是多图上传里的序号，不是 id 的一部分。
+    // API 返回的 key 两种形态都见过（带序号 / 不带），所以逐层尝试。
+    const rawId = tag.imageId
+    const seqMatch = rawId.match(/^(.+?)-(\d+)$/)
+    const baseId = seqMatch ? seqMatch[1] : rawId
+    const candidates = seqMatch ? [rawId, baseId] : [rawId]
     const info = textEmbeddedImages
-      ? textEmbeddedImages[imageId] ||
-        (textEmbeddedImages as any)[Number(imageId)] ||
-        Object.values(textEmbeddedImages).find(
-          (img: any) => img?.novelImageId === imageId || img?.id === imageId
-        )
+      ? candidates.reduce<TextEmbeddedImage | undefined>((found, key) => {
+          if (found) return found
+          return (
+            textEmbeddedImages[key] ||
+            (textEmbeddedImages as any)[Number(key)] ||
+            Object.values(textEmbeddedImages).find(
+              (img: any) => img?.novelImageId === key || img?.id === key
+            )
+          )
+        }, undefined)
       : undefined
     state.items.push({
       type: "uploadedimage",
-      id: `up-${imageId}-${state.items.length}`,
-      imageId,
+      id: `up-${rawId}-${state.items.length}`,
+      imageId: rawId,
       info,
     })
     return
@@ -413,6 +583,7 @@ export interface NovelChapterEntry {
 export function getNovelChapters(items: NovelChunkItem[]): NovelChapterEntry[] {
   const chapters: NovelChapterEntry[] = []
   for (const item of items) {
+    // 官方 app 实测：空标题章节不进目录（`[chapter:   ]` 解析期仍生成章节块）
     if (item.type === "chapter" && item.title) {
       chapters.push({ id: item.id, title: item.title })
     }

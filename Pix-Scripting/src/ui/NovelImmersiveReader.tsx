@@ -595,6 +595,18 @@ ${THEME_CSS_VARS}
     color: var(--accent-color);
     text-decoration: underline;
   }
+  /* pixiv 行内样式：WebView 化之后才具备渲染能力（官方仅 b / i / emphasismark） */
+  strong { font-weight: 600; }
+  em { font-style: italic; }
+  /* 着重号：符号由标记自带（--em-mark），横排简体中文画在字下方 */
+  .novel-emphasis {
+    font-style: normal;
+    -webkit-text-emphasis: var(--em-mark, '・');
+    text-emphasis: var(--em-mark, '・');
+    -webkit-text-emphasis-position: under right;
+    text-emphasis-position: under right;
+  }
+  a.novel-link { color: var(--accent-color); }
 
   .novel-footer-container {
     margin-top: 60px;
@@ -903,6 +915,13 @@ ${extraCss ?? ""}
       var selection = window.getSelection();
       if (selection && selection.toString().trim().length > 0) return;
       var target = e.target;
+      // 行内链接 / 外链卡片：data-href 是唯一真源（不用 javascript: 伪协议，避免被拦截）
+      var linkEl = target.closest(".novel-link");
+      if (linkEl) {
+        var href = linkEl.getAttribute("data-href");
+        if (href) handleLinkClick(href);
+        return;
+      }
       if (target.closest("button") || target.closest("a") || target.closest(".pixiv-illust-card")) {
         return;
       }
@@ -1377,7 +1396,6 @@ ${THEME_CSS_VARS}
     vertical-align: middle;
     margin-bottom: 6px;
   }
-
   ruby rt {
     font-size: 0.55em;
     color: var(--secondary-text-color);
@@ -1386,6 +1404,15 @@ ${THEME_CSS_VARS}
     color: var(--accent-color);
     text-decoration: underline;
   }
+  /* pixiv 行内样式：WebView 化之后才具备渲染能力（官方仅 b / i / emphasismark） */
+  strong { font-weight: 600; }
+  em { font-style: italic; }
+  /* 竖排时着重号画在字右侧 */
+  .novel-emphasis {
+    -webkit-text-emphasis-position: over right;
+    text-emphasis-position: over right;
+  }
+  a.novel-link { color: var(--accent-color); }
 
   .novel-footer-vertical {
     margin: 0 48px 0 24px;
@@ -1729,6 +1756,13 @@ ${extraCss ?? ""}
       var selection = window.getSelection();
       if (selection && selection.toString().trim().length > 0) return;
       var target = e.target;
+      // 行内链接 / 外链卡片：data-href 是唯一真源（不用 javascript: 伪协议，避免被拦截）
+      var linkEl = target.closest(".novel-link");
+      if (linkEl) {
+        var href = linkEl.getAttribute("data-href");
+        if (href) handleLinkClick(href);
+        return;
+      }
       if (target.closest("button") || target.closest("a") || target.closest(".pixiv-illust-card")) {
         return;
       }
