@@ -69,6 +69,8 @@ export interface NovelReaderEngineProps {
   topPadding?: number
   /** 内容区下内边距（浮球 / 底部配件栏避让） */
   bottomPadding?: number
+  /** 竖排专用下内边距（不避让浮球时用它），未传则回退 bottomPadding */
+  verticalBottomPadding?: number
   /** 是否在 HTML 内渲染 H1 标题（详情页传 false，标题已在信息卡片里） */
   showHeader?: boolean
   onToggleChrome?: () => void
@@ -96,6 +98,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
     jumpTarget,
     topPadding,
     bottomPadding,
+    verticalBottomPadding,
     showHeader = true,
     onToggleChrome,
     onProgressChange,
@@ -236,15 +239,25 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
   topPaddingRef.current = topPadding
   const bottomPaddingRef = useRef(bottomPadding)
   bottomPaddingRef.current = bottomPadding
+  const verticalBottomPaddingRef = useRef(verticalBottomPadding)
+  verticalBottomPaddingRef.current = verticalBottomPadding
+  const layoutDirectionRef = useRef(settings.layoutDirection)
+  layoutDirectionRef.current = settings.layoutDirection
 
   const applyContentPadding = useCallback(() => {
     const ctrl = controllerRef.current
     if (!ctrl) return
+    const top = topPaddingRef.current
+    const bottom =
+      layoutDirectionRef.current === "vertical"
+        ? verticalBottomPaddingRef.current ?? bottomPaddingRef.current
+        : bottomPaddingRef.current
+    // 横排写 .immersive-content-wrapper，竖排写 .vertical-container（两者只需命中一个）
     const script = `
-      var el = document.querySelector('.immersive-content-wrapper');
+      var el = document.querySelector('.immersive-content-wrapper') || document.querySelector('.vertical-container');
       if (el) {
-        el.style.paddingTop = ${JSON.stringify(`${topPaddingRef.current ?? 0}px`)};
-        el.style.paddingBottom = ${JSON.stringify(`${bottomPaddingRef.current ?? 0}px`)};
+        ${typeof top === "number" ? `el.style.paddingTop = "${Math.round(top)}px";` : ""}
+        ${typeof bottom === "number" ? `el.style.paddingBottom = "${Math.round(bottom)}px";` : ""}
       }
     `
     void ctrl.evaluateJavaScript(script).catch(() => {})
@@ -373,10 +386,8 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
       ambientBgCss,
       headerHtml: showHeader ? undefined : "",
       topPadding,
-      extraCss:
-        bottomPadding && bottomPadding > 0
-          ? `.immersive-content-wrapper { padding-bottom: ${bottomPadding}px; }`
-          : undefined,
+      bottomPadding,
+      verticalBottomPadding: verticalBottomPadding ?? bottomPadding,
       seriesNavTint: appCustomTintHex(),
     })
 
@@ -464,7 +475,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
   // 内外边距热更新（胶囊高度 / 浮球区变化）
   useEffect(() => {
     applyContentPadding()
-  }, [topPadding, bottomPadding, settings.layoutDirection, applyContentPadding])
+  }, [topPadding, bottomPadding, verticalBottomPadding, settings.layoutDirection, applyContentPadding])
 
   // 目录跳转命令
   useEffect(() => {

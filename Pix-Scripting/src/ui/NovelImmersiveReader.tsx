@@ -139,6 +139,19 @@ function getDownSymbolDataUrl(tint: string): string {
   return getSymbolDataUrl("chevron.down", tint)
 }
 
+/** 横排内容区的上下内边距：两者都没传时不输出 style 属性 */
+function contentPaddingStyle(top?: number, bottom?: number): string {
+  const rules: string[] = []
+  if (typeof top === "number") rules.push(`padding-top:${Math.round(top)}px;`)
+  if (typeof bottom === "number") rules.push(`padding-bottom:${Math.round(bottom)}px;`)
+  return rules.length > 0 ? ` style="${rules.join("")}"` : ""
+}
+
+/** 竖排容器的上下内边距：调用方传值优先，未传时沿用沉浸浮球时代的默认值 */
+function verticalPaddingPx(inset: number | undefined, fallback: number): string {
+  return `${Math.round(typeof inset === "number" ? inset : fallback)}px`
+}
+
 const THEME_CSS_VARS = `
   :root {
     color-scheme: light dark;
@@ -186,6 +199,8 @@ interface BuildHtmlOptions {
   topPadding?: number
   /** 内容区下内边距（详情页浮球 / 底部配件栏避让） */
   bottomPadding?: number
+  /** 竖排专用下内边距：不给浮球让位时用它，未传则回退 bottomPadding */
+  verticalBottomPadding?: number
   /** 行内标记渲染器；默认沿用 formatPixivRubyToHtml */
   renderInline?: (text: string) => string
   /** 追加到文档样式表末尾的 CSS（详情页的信息区 / 创作者卡） */
@@ -213,6 +228,7 @@ export function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string 
     headerHtml,
     afterFooterHtml,
     topPadding,
+    bottomPadding,
     renderInline,
     extraCss,
     extraJs,
@@ -221,6 +237,8 @@ export function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string 
   const ambientBgCss = propBgCss || "transparent"
   const seriesNavTintCss = seriesNavTint || "var(--accent-color)"
   const seriesNavIconTint = seriesNavTint || "systemBlue"
+  /** 跳转按钮的图标：SF Symbol 转 PNG（HTML 里不能用 emoji，也没有 img 之外的矢量途径） */
+  const jumpIconUrl = getSymbolDataUrl("doc.text", seriesNavIconTint)
   const inlineRenderer = renderInline ?? formatPixivRubyToHtml
 
   const fontFamily = resolveFontFamily(settings)
@@ -300,7 +318,7 @@ export function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string 
     } else if (chunk.type === "jump") {
       bodyParts.push(
         `<div id="${chunk.id}" class="novel-chunk page-divider" data-page="${currentPage}" data-chunk-id="${chunk.id}">
-          <button class="jump-btn" onclick="handleJumpToPage(${chunk.page ?? 1})">📄 跳转至第 ${chunk.page ?? 1} 页 →</button>
+          <button class="jump-btn" onclick="handleJumpToPage(${chunk.page ?? 1})"><img class="jump-symbol" src="${jumpIconUrl}" alt="" />跳转至第 ${chunk.page ?? 1} 页 →</button>
         </div>`
       )
     } else if (chunk.type === "text") {
@@ -553,13 +571,20 @@ ${THEME_CSS_VARS}
   }
 
   .jump-btn {
-    background: rgba(0, 122, 255, 0.08);
-    color: var(--accent-color);
-    border: 1px solid var(--accent-color);
+    background: color-mix(in srgb, ${seriesNavTintCss} 8%, transparent);
+    color: ${seriesNavTintCss};
+    border: 1px solid ${seriesNavTintCss};
     border-radius: 8px;
     padding: 8px 16px;
     font-size: 0.88em;
     cursor: pointer;
+  }
+  .jump-symbol {
+    width: 1.05em;
+    height: 1.05em;
+    object-fit: contain;
+    vertical-align: -0.15em;
+    margin-right: 5px;
   }
 
   ruby rt {
@@ -666,7 +691,7 @@ ${extraCss ?? ""}
 </head>
 <body>
   <div id="ambient-bg-layer" class="ambient-bg-layer"></div>
-  <div class="immersive-content-wrapper"${topPadding !== undefined ? ` style="padding-top:${topPadding}px;"` : ""}>
+  <div class="immersive-content-wrapper"${contentPaddingStyle(topPadding, bottomPadding)}>
     <div id="novel-top-anchor" class="novel-chunk" data-page="1" data-chunk-id="novel-top-anchor"></div>
     ${headerHtml !== undefined ? headerHtml : `<h1 class="novel-header-title">${escapeHtml(title)}</h1>`}
     ${bodyParts.join("\n")}
@@ -953,6 +978,7 @@ export function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
     headerHtml,
     afterFooterHtml,
     topPadding,
+    bottomPadding,
     renderInline,
     extraCss,
     extraJs,
@@ -961,6 +987,8 @@ export function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
   const ambientBgCss = propBgCss || "transparent"
   const seriesNavTintCss = seriesNavTint || "var(--accent-color)"
   const seriesNavIconTint = seriesNavTint || "systemBlue"
+  /** 跳转按钮的图标：SF Symbol 转 PNG（HTML 里不能用 emoji，也没有 img 之外的矢量途径） */
+  const jumpIconUrl = getSymbolDataUrl("doc.text", seriesNavIconTint)
   const inlineRenderer = renderInline ?? formatPixivRubyToHtml
 
   const fontFamily = resolveFontFamily(settings)
@@ -1040,7 +1068,7 @@ export function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
     } else if (chunk.type === "jump") {
       bodyParts.push(
         `<div id="${chunk.id}" class="novel-chunk page-divider" data-page="${currentPage}" data-chunk-id="${chunk.id}">
-          <button class="jump-btn" onclick="handleJumpToPage(${chunk.page ?? 1})">📄 跳转至第 ${chunk.page ?? 1} 页 →</button>
+          <button class="jump-btn" onclick="handleJumpToPage(${chunk.page ?? 1})"><img class="jump-symbol" src="${jumpIconUrl}" alt="" />跳转至第 ${chunk.page ?? 1} 页 ↓</button>
         </div>`
       )
     } else if (chunk.type === "text") {
@@ -1151,8 +1179,8 @@ ${THEME_CSS_VARS}
     height: 100%;
     min-height: 100%;
     box-sizing: border-box;
-    padding-top: 76px;
-    padding-bottom: 64px;
+    padding-top: ${verticalPaddingPx(topPadding, 76)};
+    padding-bottom: ${verticalPaddingPx(options.verticalBottomPadding ?? bottomPadding, 64)};
     padding-left: max(24px, env(safe-area-inset-left));
     padding-right: max(24px, env(safe-area-inset-right));
     overflow-x: auto;
@@ -1230,19 +1258,33 @@ ${THEME_CSS_VARS}
 
   .page-divider {
     margin: 0 24px;
-    padding: 0 8px;
-    border-left: 1px dashed var(--divider-color);
+    padding: 0;
     display: inline-flex;
+    /* 竖排下 flex 主轴就是上下方向 */
+    flex-direction: row;
+    justify-content: center;
     align-items: center;
+    gap: 10px;
     height: 100%;
     vertical-align: middle;
+  }
+  /* 与横排同构：两条线夹住徽标，只是方向转成上下，徽标坐在线上把线断开 */
+  .page-divider::before,
+  .page-divider::after {
+    content: "";
+    flex: 1;
+    width: 1px;
+    background: var(--divider-color);
   }
   .page-badge {
     font-size: 0.75em;
     color: var(--secondary-text-color);
-    padding: 4px 8px;
-    writing-mode: horizontal-tb;
-    -webkit-writing-mode: horizontal-tb;
+    padding: 8px 4px;
+    writing-mode: vertical-rl;
+    -webkit-writing-mode: vertical-rl;
+    text-orientation: upright;
+    -webkit-text-orientation: upright;
+    letter-spacing: 0.08em;
     background: rgba(128, 128, 128, 0.08);
     border-radius: 10px;
   }
@@ -1263,9 +1305,10 @@ ${THEME_CSS_VARS}
     object-fit: contain;
     box-shadow: 0 4px 18px rgba(0, 0, 0, 0.12);
   }
+  /* 竖排下 flex 主轴是上下方向：row = 图片在上、题注在下（原先 column 会跑到图片左侧） */
   .pixiv-illust-card {
     display: flex;
-    flex-direction: column;
+    flex-direction: row;
     align-items: center;
     cursor: pointer;
   }
@@ -1313,15 +1356,26 @@ ${THEME_CSS_VARS}
   }
 
   .jump-btn {
-    background: rgba(0, 122, 255, 0.08);
-    color: var(--accent-color);
-    border: 1px solid var(--accent-color);
+    background: color-mix(in srgb, ${seriesNavTintCss} 8%, transparent);
+    color: ${seriesNavTintCss};
+    border: 1px solid ${seriesNavTintCss};
     border-radius: 8px;
-    padding: 8px 16px;
+    padding: 16px 8px;
     font-size: 0.88em;
     cursor: pointer;
-    writing-mode: horizontal-tb;
-    -webkit-writing-mode: horizontal-tb;
+    writing-mode: vertical-rl;
+    -webkit-writing-mode: vertical-rl;
+    text-orientation: upright;
+    -webkit-text-orientation: upright;
+    letter-spacing: 0.06em;
+    line-height: 1.25;
+  }
+  .jump-symbol {
+    width: 1.05em;
+    height: 1.05em;
+    object-fit: contain;
+    vertical-align: middle;
+    margin-bottom: 6px;
   }
 
   ruby rt {

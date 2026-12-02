@@ -1308,6 +1308,7 @@ export function NovelDetailView(props: { novelID: number }) {
             jumpTarget={jumpTarget}
             topPadding={proxy.safeAreaInsets.top}
             bottomPadding={proxy.safeAreaInsets.bottom + 96 + bottomOverlayInset}
+            verticalBottomPadding={proxy.safeAreaInsets.bottom + bottomOverlayInset}
             showHeader={false}
             onToggleChrome={() => setChromeVisible((prev) => !prev)}
             onProgressChange={(page, chunkId) => {
