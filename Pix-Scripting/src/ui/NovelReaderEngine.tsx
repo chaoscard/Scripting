@@ -6,7 +6,7 @@ import {
   useState,
   WebView,
 } from "scripting"
-import { useEffectiveIsDark, useLayoutMetrics } from "./Hooks"
+import { useEffectiveIsDark } from "./Hooks"
 import { generateAmbientBackgroundCss } from "./ambient"
 import {
   calculateLineSpacing,
@@ -34,8 +34,10 @@ import { useSeriesEpisodeNav } from "./SeriesEpisodePager"
 import { buildImmersiveHtml } from "./NovelImmersiveReader"
 import {
   getLocalImageDataUrl,
+  registerNovelWebViewRelease,
   resolveFontFamily,
   resolveUploadedImageUrl,
+  runAfterNovelWebViewRelease,
 } from "./novelReaderShared"
 
 /**
@@ -52,7 +54,11 @@ export interface NovelReaderEngineProps {
   title: string
   text: string
   textEmbeddedImages?: Record<string, TextEmbeddedImage>
-  /** 首帧落位：HTML 渲染时就定位到该 chunk，不做二次滚动 */
+  /**
+   * 首帧落位：HTML 渲染时就定位到该 chunk / 页码。
+   * 只在挂载时读一次（存进 ref），后续变化不会重建文档；
+   * 重定位一律走 `__novelJump` / `__novelAlign`。
+   */
   initialChunkId?: string | null
   initialPage?: number
   seriesID?: number | null
@@ -167,6 +173,8 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
   const readerAliveRef = useRef(true)
   const htmlGenerationRef = useRef(0)
   const readyGenerationRef = useRef(0)
+  // 本实例是否已经装载过一次：首次要排队等旧实例释放，之后换文档直接换
+  const hasLoadedRef = useRef(false)
   const ambientSnapshotRef = useRef({ bgCss: ambientBgCss, enabled: ambientActive })
   ambientSnapshotRef.current = { bgCss: ambientBgCss, enabled: ambientActive }
   const appliedAmbientRef = useRef<{
@@ -176,19 +184,24 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
   } | null>(null)
   const ambientTailRef = useRef<Promise<void>>(Promise.resolve())
 
-  // 卸载要显式 dispose：整篇长文文档（含布局树与光栅缓存）不释放的话，
-  // 「进入 → 返回 → 再进入」会让两份文档同时驻留，渲染进程被回收后正文就是纯白。
+  // 卸载要显式 dispose，并登记到释放闸门：整篇长文文档（含布局树与光栅缓存）
+  // 不释放的话，「进入 → 返回 → 再进入」会让两份文档同时驻留，
+  // 渲染进程被回收后正文就是纯白。新实例的首帧装载会等这次释放结束。
   useEffect(() => {
     readerAliveRef.current = true
     return () => {
       readerAliveRef.current = false
       const ctrl = controllerRef.current
-      try {
-        void Promise.resolve(ctrl?.stopLoading?.()).catch(() => {})
-      } catch {}
-      try {
-        ctrl?.dispose?.()
-      } catch {}
+      registerNovelWebViewRelease(async () => {
+        try {
+          await ctrl?.stopLoading?.()
+        } catch {}
+        try {
+          ctrl?.dispose?.()
+        } catch {}
+        // 让出一轮微任务，别让 dispose 与新实例的 loadHTML 挤在同一拍
+        await Promise.resolve()
+      })
     }
   }, [])
 
@@ -253,34 +266,6 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
   const layoutDirectionRef = useRef(settings.layoutDirection)
   layoutDirectionRef.current = settings.layoutDirection
 
-  // 转屏 / 分栏拖拽后，WebView 宽度一变，文字会重排、总高度也变，
-  // 而 scrollTop 是像素值，对应的内容已经换了。这里在重排稳定后
-  // 把位置拉回当前块（与 1.8.4 的“尺寸突变后重锚定”同一意图）。
-  const layout = useLayoutMetrics()
-  const lastLayoutWidthRef = useRef(layout.width)
-  const lastLandscapeRef = useRef(layout.isLandscape)
-
-  useEffect(() => {
-    const widthChanged = Math.abs(layout.width - lastLayoutWidthRef.current) > 2
-    const orientationChanged = layout.isLandscape !== lastLandscapeRef.current
-    lastLayoutWidthRef.current = layout.width
-    lastLandscapeRef.current = layout.isLandscape
-    if (!widthChanged && !orientationChanged) return
-
-    const ctrl = controllerRef.current
-    if (!ctrl || readyGenerationRef.current === 0) return
-
-    const run = () => {
-      void ctrl
-        .evaluateJavaScript(`if (window.__novelRealign) window.__novelRealign();`)
-        .catch(() => {})
-    }
-    const timers = [180, 420, 800].map((delay) => setTimeout(run, delay))
-    return () => {
-      for (const timer of timers) clearTimeout(timer)
-    }
-  }, [layout.width, layout.isLandscape])
-
   const applyContentPadding = useCallback(() => {
     const ctrl = controllerRef.current
     if (!ctrl) return
@@ -296,7 +281,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
         ${typeof top === "number" ? `el.style.paddingTop = "${Math.round(top)}px";` : ""}
         ${typeof bottom === "number" ? `el.style.paddingBottom = "${Math.round(bottom)}px";` : ""}
       }
-      if (window.__novelRealign) window.__novelRealign();
+      if (window.__novelAlign) window.__novelAlign();
     `
     void ctrl.evaluateJavaScript(script).catch(() => {})
   }, [])
@@ -305,15 +290,16 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
   const pendingJumpRef = useRef<string | null>(null)
   const lastJumpNonceRef = useRef<number | null>(null)
 
-  const runJump = useCallback((chunkId: string) => {
+  const runJump = useCallback(async (chunkId: string) => {
     const ctrl = controllerRef.current
     if (!ctrl) return
-    const script = `
-      if (window.__novelSuppressProgress) window.__novelSuppressProgress(600);
-      var el = document.getElementById(${JSON.stringify(chunkId)});
-      if (el) el.scrollIntoView({ inline: 'start', block: 'start', behavior: 'instant' });
-    `
-    void ctrl.evaluateJavaScript(script).catch(() => {})
+    const ok = await ctrl
+      .evaluateJavaScript(
+        `!!(window.__novelJump && window.__novelJump(${JSON.stringify(chunkId)}))`
+      )
+      .catch(() => false)
+    // 节点还没渲染出来：排队等到 readerReady 再跳
+    if (!ok) pendingJumpRef.current = chunkId
   }, [])
 
   // 消息桥：只注册一次
@@ -430,18 +416,30 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
       seriesNavTint: appCustomTintHex(),
     })
 
-    void (async () => {
-      const loaded = await ctrl.loadHTML(html)
-      if (
-        !loaded ||
-        !readerAliveRef.current ||
-        generation !== htmlGenerationRef.current
-      ) {
-        return
-      }
-      readyGenerationRef.current = generation
-      syncAmbient()
-    })().catch(() => {})
+    const load = () => {
+      void (async () => {
+        if (!readerAliveRef.current || generation !== htmlGenerationRef.current) return
+        if (ctrl.isDisposed) return
+        const loaded = await ctrl.loadHTML(html)
+        if (
+          !loaded ||
+          !readerAliveRef.current ||
+          generation !== htmlGenerationRef.current
+        ) {
+          return
+        }
+        readyGenerationRef.current = generation
+        syncAmbient()
+      })().catch(() => {})
+    }
+
+    // 首帧装载等上一个实例彻底释放；同一实例内换文档（横竖排 / 换章）直接换
+    if (hasLoadedRef.current) {
+      load()
+    } else {
+      runAfterNovelWebViewRelease(load)
+      hasLoadedRef.current = true
+    }
   }, [chunks, settings.layoutDirection, title])
 
   // 分页 / 章节信息就绪回调
@@ -487,7 +485,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
           lineHeight,
         })});
       }
-      setTimeout(function() { if (window.__novelRealign) window.__novelRealign(); }, 120);
+      if (window.__novelAlign) window.__novelAlign();
     `
     void ctrl.evaluateJavaScript(script).catch(() => {})
   }, [settings])

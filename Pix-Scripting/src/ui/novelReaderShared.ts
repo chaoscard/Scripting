@@ -92,3 +92,26 @@ export function resolveFontFamily(settings: NovelReaderSettings): string {
   }
   return "-apple-system, BlinkMacSystemFont, 'PingFang SC', sans-serif"
 }
+
+/**
+ * 小说 WebView 的「释放闸门」。
+ *
+ * 快速进出详情页时，旧实例的 stopLoading / dispose 与新实例的 loadHTML 会并发，
+ * 两份 MB 级文档同时驻留渲染进程，系统回收进程后正文就是纯白。
+ * 这里把所有释放登记到一条链上：新实例的首帧装载等它们全部结束后再开始。
+ *
+ * 只覆盖「换实例」（进出页面）；同一实例内换文档（横竖排 / 换章）不排队。
+ */
+let novelWebViewRelease: Promise<void> = Promise.resolve()
+
+/** 登记一次 WebView 释放（stopLoading + dispose），后续装载会等它结束 */
+export function registerNovelWebViewRelease(
+  release: () => Promise<void> | void
+): void {
+  novelWebViewRelease = novelWebViewRelease.then(release).catch(() => {})
+}
+
+/** 等所有已登记的释放结束后再执行（用于新实例的首帧装载） */
+export function runAfterNovelWebViewRelease(task: () => void): void {
+  void novelWebViewRelease.then(task).catch(() => {})
+}

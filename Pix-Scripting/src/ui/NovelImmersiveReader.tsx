@@ -55,8 +55,10 @@ import { useSeriesEpisodeNav, type SeriesEpisodeNavState } from "./SeriesEpisode
 import { triggerHaptic } from "../platform/haptics"
 import {
   getLocalImageDataUrl,
+  registerNovelWebViewRelease,
   resolveFontFamily,
   resolveUploadedImageUrl,
+  runAfterNovelWebViewRelease,
 } from "./novelReaderShared"
 
 function isVirtualNode(v: unknown): v is VirtualNode {
@@ -714,7 +716,6 @@ ${extraCss ?? ""}
   <script>
     var targetChunkId = ${safeInitialChunk};
     var targetPage = ${safeInitialPage};
-    var isRestoring = true;
 
     window.updateAmbientBackground = function(bgCss, enabled) {
       var layer = document.getElementById("ambient-bg-layer");
@@ -822,6 +823,9 @@ ${extraCss ?? ""}
       } else {
         container.innerHTML = '<img class="novel-img" src="' + info.dataUrl + '" alt="正文插图" />';
       }
+      // 插图要解码完高度才确定，落位一次，避免恢复 / 当前位置被推走
+      var img = container.querySelector(".novel-img");
+      if (img && !img.complete) img.addEventListener("load", alignToAnchor, { once: true });
       return true;
     }
 
@@ -840,24 +844,15 @@ ${extraCss ?? ""}
         }
       }
       if (applied === 0) return;
-      // 插图回填会改变高度，先把位置拉回当前块再采样
-      if (!isRestoring && window.__novelRealign) {
-        window.__novelRealign();
-      } else {
-        scheduleSample(200);
-      }
+      // 插图回填会改变文档高度，按锚点重新落位
+      alignToAnchor();
     }
 
     window.updateNovelImage = function(chunkId, dataUrl, title, author, illustId) {
       var info = { dataUrl: dataUrl, title: title, author: author, illustId: illustId };
+      // 节点还没渲染出来就挂起，等 readerReady 的 flushPendingImages 统一回填
+      if (applyImageToDom(chunkId, info)) return;
       window.pendingImages[chunkId] = info;
-      var success = applyImageToDom(chunkId, info);
-      if (!success) {
-        setTimeout(flushPendingImages, 100);
-        setTimeout(flushPendingImages, 300);
-        setTimeout(flushPendingImages, 800);
-        setTimeout(flushPendingImages, 1500);
-      }
     };
 
     function notifyReaderReady() {
@@ -867,75 +862,92 @@ ${extraCss ?? ""}
       }
     }
 
-    window.addEventListener("DOMContentLoaded", notifyReaderReady);
-    window.addEventListener("load", notifyReaderReady);
-    if (document.readyState === "complete" || document.readyState === "interactive") {
-      setTimeout(notifyReaderReady, 0);
-    }
-
-    function checkPlaceholders() {
-      flushPendingImages();
-      var spinners = document.querySelectorAll(".illust-spinner");
-      if (spinners.length > 0 && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerReady) {
-        window.webkit.messageHandlers.readerReady.postMessage({});
-      }
-    }
-    setTimeout(checkPlaceholders, 300);
-    setTimeout(checkPlaceholders, 1000);
-    setTimeout(checkPlaceholders, 2500);
-
-    var RESTORE_ATTEMPTS = [30, 80, 160, 300, 550, 900, 1400, 2000];
-    var RESTORE_UNLOCK_MS = 2200;
-
     function resolveRestoreTarget() {
       if (targetChunkId && /^chunk-[0-9]+$/.test(targetChunkId)) return targetChunkId;
       if (typeof targetPage === "number" && targetPage > 1) return "page-" + targetPage;
       return null;
     }
 
-    // scrollIntoView 在不同 WebKit 版本 / 嵌套滚动容器下并不总是可靠，
-    // 这里用几何差值把它拉回视口顶部（幂等，可随重试收敛）。
-    function alignToChunk(el) {
-      var delta = el.getBoundingClientRect().top;
-      if (Math.abs(delta) > 2) {
-        window.scrollBy(0, delta);
-      }
+    // ── 进度模型 ──
+    // anchorId / anchorPage 是「当前读到哪」的唯一真源，两者取自同一个块。
+    // 只有用户手势滚动结束（onScrollEnd）与显式跳转（__novelJump）会改写它们；
+    // 程序定位、布局 clamp 一律不动，所以不需要抑制窗口或跳变白名单。
+    var anchorId = resolveRestoreTarget();
+    var anchorPage = typeof targetPage === "number" && targetPage > 0 ? targetPage : 1;
+
+    function scrollToNovelStart() {
+      window.scrollTo(0, 0);
     }
 
-    function restoreProgress() {
-      if (restoreAborted) return false;
-      var target = resolveRestoreTarget();
-      if (!target) return false;
-      var el = document.getElementById(target);
-      if (!el) return false;
+    function alignToAnchor() {
+      if (!anchorId) {
+        scrollToNovelStart();
+        return;
+      }
+      var el = document.getElementById(anchorId);
+      if (!el) {
+        // 存档指向的块在新文档里不存在（换章 / 页数变少）：退回文首。
+        // 不能静默 return，否则位置会停在原处，极端情况下就是文末。
+        anchorId = null;
+        anchorPage = 1;
+        scrollToNovelStart();
+        return;
+      }
       try {
         el.scrollIntoView({ block: "start", inline: "start", behavior: "instant" });
-      } catch(e) {
-        try { el.scrollIntoView(true); } catch (e2) {}
+      } catch (e) {
+        el.scrollIntoView(true);
       }
-      alignToChunk(el);
-      return true;
+      // scrollIntoView 在部分 WebKit 版本下会偏，用几何差值补齐（幂等）
+      var delta = el.getBoundingClientRect().top;
+      if (Math.abs(delta) > 2) window.scrollBy(0, delta);
     }
+    window.__novelAlign = alignToAnchor;
 
-    var scrollStopTimer = null;
-    var isScrolling = false;
+    // 显式跳转 = 改写锚点 + 落位 + 把落位后的真实块立刻落账。
+    // 少了最后一步，「跳页」之后进度会退化成只有 page（没有 chunk）。
+    window.__novelJump = function(targetId) {
+      if (!targetId || !document.getElementById(targetId)) return false;
+      anchorId = targetId;
+      alignToAnchor();
+      commitAnchor(true);
+      return true;
+    };
+
+    var touched = false;
+    var scrolledSinceTouch = false;
 
     window.addEventListener("scroll", function() {
-      scheduleSample(120);
-      if (!isScrolling) {
-        isScrolling = true;
-        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onScrollState) {
-          window.webkit.messageHandlers.onScrollState.postMessage({ scrolling: true });
-        }
-      }
-      if (scrollStopTimer) clearTimeout(scrollStopTimer);
-      scrollStopTimer = setTimeout(function() {
-        isScrolling = false;
-        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onScrollState) {
-          window.webkit.messageHandlers.onScrollState.postMessage({ scrolling: false });
-        }
-      }, 1400);
+      if (touched) scrolledSinceTouch = true;
     }, { passive: true });
+
+    document.addEventListener("touchstart", function() {
+      touched = true;
+      scrolledSinceTouch = false;
+    }, { passive: true });
+
+    document.addEventListener("touchend", function() {
+      // 纯点击没带动滚动：立刻撤销触摸标记，免得随后的程序滚动被当成用户滚动
+      if (!scrolledSinceTouch) touched = false;
+    }, { passive: true });
+
+    // scrollend 是「惯性真正停下」的原生信号；没有它的老 WebKit 退回滚动停表。
+    // 全文只此一处时间常量。
+    var scrollEndTimer = null;
+    function onScrollEnd() {
+      if (!touched) return;   // 程序定位 / 布局 clamp 触发的滚动：不写进度
+      touched = false;
+      commitAnchor();
+    }
+    if ("onscrollend" in window) {
+      window.addEventListener("scrollend", onScrollEnd);
+      document.addEventListener("scrollend", onScrollEnd);
+    } else {
+      window.addEventListener("scroll", function() {
+        if (scrollEndTimer) clearTimeout(scrollEndTimer);
+        scrollEndTimer = setTimeout(onScrollEnd, 200);
+      }, { passive: true });
+    }
 
     document.addEventListener("click", function(e) {
       var selection = window.getSelection();
@@ -956,127 +968,81 @@ ${extraCss ?? ""}
       }
     });
 
-    var progressTimer = null;
-    var lastReportedChunk = null;
-    var lastReportedPage = null;
-    var suppressProgress = false;
+    // 上次已经发给原生侧的 "chunk|page"，用来避免重复消息
+    var sentKey = "";
 
-    function postProgress(chunkId, page) {
-      var normalizedChunk = chunkId || null;
-      var normalizedPage = typeof page === "number" && page > 0 ? page : 1;
-      if (normalizedChunk === lastReportedChunk && normalizedPage === lastReportedPage) return;
-      lastReportedChunk = normalizedChunk;
-      lastReportedPage = normalizedPage;
+    function flushProgress(force) {
+      var chunk = anchorId || null;
+      var page = anchorPage > 0 ? anchorPage : 1;
+      var key = (chunk || "") + "|" + page;
+      if (!force && key === sentKey) return;
+      sentKey = key;
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onProgressChange) {
         window.webkit.messageHandlers.onProgressChange.postMessage({
-          page: normalizedPage,
-          chunkId: normalizedChunk
+          page: page,
+          chunkId: chunk
         });
       }
     }
 
     // 记录口径：只认正文文字块（chunk-N）。视口顶部所在的块视为当前块，
     // 分页线 / 插图 / 顶部锚点一律不作为锚点；页码取当前块的 data-page。
-    function sampleProgress() {
-      if (isRestoring || suppressProgress) return;
+    function chunkAtViewportStart() {
       var nodes = document.querySelectorAll('[data-chunk-id^="chunk-"]');
-      if (nodes.length === 0) return;
-
-      if (nodes[0].getBoundingClientRect().top >= 2) {
-        // 只有用户主动滚到顶部才清进度；布局位移/程序滚动不算
-        if (!userTouched) return;
-        postProgress(null, 1);
-        return;
-      }
-
-      var current = null;
+      if (nodes.length === 0) return null;
+      // 视口已在文首
+      if (nodes[0].getBoundingClientRect().top >= 2) return null;
       for (var i = 0; i < nodes.length; i++) {
-        if (nodes[i].getBoundingClientRect().bottom > 2) {
-          current = nodes[i];
-          break;
-        }
+        if (nodes[i].getBoundingClientRect().bottom > 2) return nodes[i];
       }
-      if (!current) return;
-
-      var chunkId = current.getAttribute("data-chunk-id");
-      var pageAttr = current.getAttribute("data-page");
-      var page = pageAttr ? parseInt(pageAttr, 10) : 1;
-      postProgress(chunkId, page);
+      // 回弹越过文末：按最后一块算
+      return nodes[nodes.length - 1];
     }
 
-    function scheduleSample(delay) {
-      if (progressTimer) clearTimeout(progressTimer);
-      progressTimer = setTimeout(function() {
-        progressTimer = null;
-        sampleProgress();
-      }, typeof delay === "number" ? delay : 120);
-    }
-
-    function currentAnchorId() {
-      if (lastReportedChunk) return lastReportedChunk;
-      return resolveRestoreTarget();
-    }
-
-    // 转屏 / 分栏宽度变化 / 图片撑高后，把位置拉回当前块。
-    // 这是 1.8.4「尺寸突变后重锚定」在 Web 端的等价物。
-    window.__novelRealign = function() {
-      if (isRestoring) return;
-      var target = currentAnchorId();
-      if (!target) {
-        if (typeof scrollToNovelStart === "function") scrollToNovelStart();
+    // 用户滚动结束（onScrollEnd）或显式跳转（__novelJump）后调用：
+    // 把视口当前块写进锚点并上报，chunk 与 page 取自同一个块。
+    function commitAnchor(force) {
+      var current = chunkAtViewportStart();
+      if (!current) {
+        anchorId = null;
+        anchorPage = 1;
+        flushProgress(force);
         return;
       }
-      var el = document.getElementById(target);
-      if (!el) return;
-      suppressProgress = true;
-      var doAlign = function() {
-        try {
-          el.scrollIntoView({ block: "start", inline: "start", behavior: "instant" });
-        } catch (e) {}
-      };
-      doAlign();
-      setTimeout(doAlign, 150);
-      setTimeout(function() {
-        doAlign();
-        suppressProgress = false;
-        scheduleSample(200);
-      }, 500);
-    };
+      var chunkId = current.getAttribute("data-chunk-id");
+      if (!chunkId) return;
+      var pageAttr = parseInt(current.getAttribute("data-page"), 10);
+      anchorId = chunkId;
+      anchorPage = isNaN(pageAttr) || pageAttr <= 0 ? 1 : pageAttr;
+      flushProgress(force);
+    }
 
-    window.__novelSuppressProgress = function(ms) {
-      suppressProgress = true;
-      setTimeout(function() {
-        suppressProgress = false;
-        scheduleSample(120);
-      }, typeof ms === "number" ? ms : 600);
-    };
+    // 视口或文档尺寸一变（转场 / 分栏 / 安全区重算 / 插图回填），浏览器可能把
+    // 滚动位置 clamp 到边界。这里只做一件事：按锚点重新落位；写进度与它无关。
+    window.addEventListener("resize", alignToAnchor);
+    // 转场 / 安全区重算只改文档高度，不会发 resize，但浏览器同样会把滚动位置
+    // clamp 到边界。尺寸变化必然先于 clamp，而观察器在布局完成后才跑，正好补这一步。
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(alignToAnchor).observe(document.body);
+    }
 
-    var restoreAborted = false;
-    var userTouched = false;
-    var touchResetTimer = null;
-    document.addEventListener("touchstart", function() {
-      restoreAborted = true;
-      isRestoring = false;
-    }, { passive: true, once: true });
-    document.addEventListener("touchstart", function() {
-      userTouched = true;
-      if (touchResetTimer) clearTimeout(touchResetTimer);
-    }, { passive: true });
-    document.addEventListener("touchend", function() {
-      if (touchResetTimer) clearTimeout(touchResetTimer);
-      touchResetTimer = setTimeout(function() { userTouched = false; }, 1200);
-    }, { passive: true });
-
-    window.addEventListener("DOMContentLoaded", function() {
-      restoreProgress();
-      for (var i = 0; i < RESTORE_ATTEMPTS.length; i++) {
-        setTimeout(restoreProgress, RESTORE_ATTEMPTS[i]);
+    // 首次落位：文档结构就绪一次，字体度量稳定再一次（字体变了行高就变）。
+    function startReader() {
+      notifyReaderReady();
+      alignToAnchor();
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(alignToAnchor).catch(function() {});
       }
-      setTimeout(function() {
-        restoreProgress();
-        isRestoring = false;
-        sampleProgress();
-      }, RESTORE_UNLOCK_MS);
+    }
+    if (document.readyState === "loading") {
+      window.addEventListener("DOMContentLoaded", startReader);
+    } else {
+      startReader();
+    }
+    // 图片 / 字体到位后排版才最终稳定（竖排尤其明显），再落位一次；
+    // 用户已经开读就不打扰。
+    window.addEventListener("load", function() {
+      if (!touched) alignToAnchor();
     });
   ${extraJs ?? ""}
   </script>
@@ -1654,9 +1620,6 @@ ${extraCss ?? ""}
   <script>
     var targetChunkId = ${safeInitialChunk};
     var targetPage = ${safeInitialPage};
-    var isRestoring = true;
-    var RESTORE_ATTEMPTS = [30, 80, 160, 300, 550, 900, 1400, 2000];
-    var RESTORE_UNLOCK_MS = 2200;
 
     window.updateAmbientBackground = function(bgCss, enabled) {
       var layer = document.getElementById("ambient-bg-layer");
@@ -1758,6 +1721,9 @@ ${extraCss ?? ""}
       } else {
         container.innerHTML = '<img class="novel-img" src="' + info.dataUrl + '" alt="正文插图" />';
       }
+      // 插图要解码完高度才确定，落位一次，避免恢复 / 当前位置被推走
+      var img = container.querySelector(".novel-img");
+      if (img && !img.complete) img.addEventListener("load", alignToAnchor, { once: true });
       return true;
     }
 
@@ -1776,24 +1742,15 @@ ${extraCss ?? ""}
         }
       }
       if (applied === 0) return;
-      // 插图回填会改变高度，先把位置拉回当前块再采样
-      if (!isRestoring && window.__novelRealign) {
-        window.__novelRealign();
-      } else {
-        scheduleSample(200);
-      }
+      // 插图回填会改变文档高度，按锚点重新落位
+      alignToAnchor();
     }
 
     window.updateNovelImage = function(chunkId, dataUrl, title, author, illustId) {
       var info = { dataUrl: dataUrl, title: title, author: author, illustId: illustId };
+      // 节点还没渲染出来就挂起，等 readerReady 的 flushPendingImages 统一回填
+      if (applyImageToDom(chunkId, info)) return;
       window.pendingImages[chunkId] = info;
-      var success = applyImageToDom(chunkId, info);
-      if (!success) {
-        setTimeout(flushPendingImages, 100);
-        setTimeout(flushPendingImages, 300);
-        setTimeout(flushPendingImages, 800);
-        setTimeout(flushPendingImages, 1500);
-      }
     };
 
     function notifyReaderReady() {
@@ -1803,30 +1760,13 @@ ${extraCss ?? ""}
       }
     }
 
-    window.addEventListener("DOMContentLoaded", notifyReaderReady);
-    window.addEventListener("load", notifyReaderReady);
-    if (document.readyState === "complete" || document.readyState === "interactive") {
-      setTimeout(notifyReaderReady, 0);
-    }
-
-    function checkPlaceholders() {
-      flushPendingImages();
-      var spinners = document.querySelectorAll(".illust-spinner");
-      if (spinners.length > 0 && window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.readerReady) {
-        window.webkit.messageHandlers.readerReady.postMessage({});
-      }
-    }
-    setTimeout(checkPlaceholders, 300);
-    setTimeout(checkPlaceholders, 1000);
-    setTimeout(checkPlaceholders, 2500);
-
     function scrollToNovelStart() {
       var container = document.querySelector(".vertical-container");
       if (!container) return;
       // 布局未撑开时不要动，否则会被 clamp 到 0（可能是末尾）
       if (container.scrollWidth <= container.clientWidth + 1) return;
-      var maxScroll = Math.max(container.scrollWidth, 1000000);
-      container.scrollLeft = maxScroll;
+      // 取一个必然超出上限的值，让浏览器 clamp 到最右端（= 文首）
+      container.scrollLeft = Math.max(container.scrollWidth, 1000000);
     }
 
     function resolveRestoreTarget() {
@@ -1835,47 +1775,81 @@ ${extraCss ?? ""}
       return null;
     }
 
-    function restoreProgress() {
-      if (restoreAborted) return false;
-      var target = resolveRestoreTarget();
-      if (target) {
-        var el = document.getElementById(target);
-        if (el) {
-          try {
-            el.scrollIntoView({ inline: "start", block: "start", behavior: "instant" });
-            return true;
-          } catch(e) {
-            el.scrollIntoView(true);
-            return true;
-          }
-        }
+    // ── 进度模型 ──
+    // anchorId / anchorPage 是「当前读到哪」的唯一真源，两者取自同一个块。
+    // 只有用户手势滚动结束（onScrollEnd）与显式跳转（__novelJump）会改写它们；
+    // 程序定位、布局 clamp 一律不动，所以不需要抑制窗口或跳变白名单。
+    var anchorId = resolveRestoreTarget();
+    var anchorPage = typeof targetPage === "number" && targetPage > 0 ? targetPage : 1;
+
+    function alignToAnchor() {
+      if (!anchorId) {
+        scrollToNovelStart();
+        return;
       }
-      scrollToNovelStart();
-      return false;
+      var el = document.getElementById(anchorId);
+      if (!el) {
+        // 存档指向的块在新文档里不存在（换章 / 页数变少）：退回文首。
+        // 不能静默 return，否则位置会停在原处，极端情况下就是文末。
+        anchorId = null;
+        anchorPage = 1;
+        scrollToNovelStart();
+        return;
+      }
+      try {
+        el.scrollIntoView({ block: "start", inline: "start", behavior: "instant" });
+      } catch (e) {
+        el.scrollIntoView(true);
+      }
     }
+    window.__novelAlign = alignToAnchor;
 
-    var scrollStopTimer = null;
-    var isScrolling = false;
+    // 显式跳转 = 改写锚点 + 落位 + 把落位后的真实块立刻落账。
+    // 少了最后一步，「跳页」之后进度会退化成只有 page（没有 chunk）。
+    window.__novelJump = function(targetId) {
+      if (!targetId || !document.getElementById(targetId)) return false;
+      anchorId = targetId;
+      alignToAnchor();
+      commitAnchor(true);
+      return true;
+    };
 
-    var containerEl = document.querySelector(".vertical-container");
-    var scrollTarget = containerEl || window;
+    var scrollTarget = document.querySelector(".vertical-container") || window;
+
+    var touched = false;
+    var scrolledSinceTouch = false;
 
     scrollTarget.addEventListener("scroll", function() {
-      scheduleSample(120);
-      if (!isScrolling) {
-        isScrolling = true;
-        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onScrollState) {
-          window.webkit.messageHandlers.onScrollState.postMessage({ scrolling: true });
-        }
-      }
-      if (scrollStopTimer) clearTimeout(scrollStopTimer);
-      scrollStopTimer = setTimeout(function() {
-        isScrolling = false;
-        if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onScrollState) {
-          window.webkit.messageHandlers.onScrollState.postMessage({ scrolling: false });
-        }
-      }, 1400);
+      if (touched) scrolledSinceTouch = true;
     }, { passive: true });
+
+    document.addEventListener("touchstart", function() {
+      touched = true;
+      scrolledSinceTouch = false;
+    }, { passive: true });
+
+    document.addEventListener("touchend", function() {
+      // 纯点击没带动滚动：立刻撤销触摸标记，免得随后的程序滚动被当成用户滚动
+      if (!scrolledSinceTouch) touched = false;
+    }, { passive: true });
+
+    // scrollend 是「惯性真正停下」的原生信号；没有它的老 WebKit 退回滚动停表。
+    // 全文只此一处时间常量。
+    var scrollEndTimer = null;
+    function onScrollEnd() {
+      if (!touched) return;   // 程序定位 / 布局 clamp 触发的滚动：不写进度
+      touched = false;
+      commitAnchor();
+    }
+    if ("onscrollend" in window) {
+      scrollTarget.addEventListener("scrollend", onScrollEnd);
+      document.addEventListener("scrollend", onScrollEnd);
+    } else {
+      scrollTarget.addEventListener("scroll", function() {
+        if (scrollEndTimer) clearTimeout(scrollEndTimer);
+        scrollEndTimer = setTimeout(onScrollEnd, 200);
+      }, { passive: true });
+    }
 
     document.addEventListener("click", function(e) {
       var selection = window.getSelection();
@@ -1896,133 +1870,88 @@ ${extraCss ?? ""}
       }
     });
 
-    var progressTimer = null;
-    var lastReportedChunk = null;
-    var lastReportedPage = null;
-    var suppressProgress = false;
+    // 上次已经发给原生侧的 "chunk|page"，用来避免重复消息
+    var sentKey = "";
 
-    function postProgress(chunkId, page) {
-      var normalizedChunk = chunkId || null;
-      var normalizedPage = typeof page === "number" && page > 0 ? page : 1;
-      if (normalizedChunk === lastReportedChunk && normalizedPage === lastReportedPage) return;
-      lastReportedChunk = normalizedChunk;
-      lastReportedPage = normalizedPage;
+    function flushProgress(force) {
+      var chunk = anchorId || null;
+      var page = anchorPage > 0 ? anchorPage : 1;
+      var key = (chunk || "") + "|" + page;
+      if (!force && key === sentKey) return;
+      sentKey = key;
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.onProgressChange) {
         window.webkit.messageHandlers.onProgressChange.postMessage({
-          page: normalizedPage,
-          chunkId: normalizedChunk
+          page: page,
+          chunkId: chunk
         });
       }
     }
 
     // 记录口径：只认正文文字块（chunk-N）。竖排自右向左，
     // 视口右边界处的块视为当前块；页码取该块的 data-page。
-    function sampleProgress() {
-      if (isRestoring || suppressProgress) return;
+    function chunkAtViewportStart() {
       var nodes = document.querySelectorAll('[data-chunk-id^="chunk-"]');
-      if (nodes.length === 0) return;
+      if (nodes.length === 0) return null;
 
+      // 文首（scrollToNovelStart 那一端）；文末照旧算在进度里
       var container = document.querySelector(".vertical-container");
       if (container) {
         var maxScroll = Math.max(container.scrollWidth - container.clientWidth, 0);
-        var atStart = Math.abs(container.scrollLeft) <= 8 || container.scrollLeft >= maxScroll - 8;
-        if (atStart) {
-          // 只有用户主动滚到文首才清进度
-          if (!userTouched) return;
-          postProgress(null, 1);
-          return;
-        }
+        if (maxScroll > 0 && container.scrollLeft >= maxScroll - 8) return null;
       }
 
       var viewportRight = window.innerWidth;
-      var current = null;
       for (var i = 0; i < nodes.length; i++) {
-        if (nodes[i].getBoundingClientRect().left < viewportRight - 2) {
-          current = nodes[i];
-          break;
-        }
+        if (nodes[i].getBoundingClientRect().left < viewportRight - 2) return nodes[i];
       }
-      if (!current) return;
-
-      var chunkId = current.getAttribute("data-chunk-id");
-      var pageAttr = current.getAttribute("data-page");
-      var page = pageAttr ? parseInt(pageAttr, 10) : 1;
-      postProgress(chunkId, page);
+      // 回弹越过文末：按最后一块算
+      return nodes[nodes.length - 1];
     }
 
-    function scheduleSample(delay) {
-      if (progressTimer) clearTimeout(progressTimer);
-      progressTimer = setTimeout(function() {
-        progressTimer = null;
-        sampleProgress();
-      }, typeof delay === "number" ? delay : 120);
-    }
-
-    function currentAnchorId() {
-      if (lastReportedChunk) return lastReportedChunk;
-      return resolveRestoreTarget();
-    }
-
-    // 转屏 / 分栏宽度变化 / 图片撑高后，把位置拉回当前块。
-    // 这是 1.8.4「尺寸突变后重锚定」在 Web 端的等价物。
-    window.__novelRealign = function() {
-      if (isRestoring) return;
-      var target = currentAnchorId();
-      if (!target) {
-        if (typeof scrollToNovelStart === "function") scrollToNovelStart();
+    // 用户滚动结束（onScrollEnd）或显式跳转（__novelJump）后调用：
+    // 把视口当前块写进锚点并上报，chunk 与 page 取自同一个块。
+    function commitAnchor(force) {
+      var current = chunkAtViewportStart();
+      if (!current) {
+        anchorId = null;
+        anchorPage = 1;
+        flushProgress(force);
         return;
       }
-      var el = document.getElementById(target);
-      if (!el) return;
-      suppressProgress = true;
-      var doAlign = function() {
-        try {
-          el.scrollIntoView({ block: "start", inline: "start", behavior: "instant" });
-        } catch (e) {}
-      };
-      doAlign();
-      setTimeout(doAlign, 150);
-      setTimeout(function() {
-        doAlign();
-        suppressProgress = false;
-        scheduleSample(200);
-      }, 500);
-    };
+      var chunkId = current.getAttribute("data-chunk-id");
+      if (!chunkId) return;
+      var pageAttr = parseInt(current.getAttribute("data-page"), 10);
+      anchorId = chunkId;
+      anchorPage = isNaN(pageAttr) || pageAttr <= 0 ? 1 : pageAttr;
+      flushProgress(force);
+    }
 
-    window.__novelSuppressProgress = function(ms) {
-      suppressProgress = true;
-      setTimeout(function() {
-        suppressProgress = false;
-        scheduleSample(120);
-      }, typeof ms === "number" ? ms : 600);
-    };
+    // 视口或文档尺寸一变（转场 / 分栏 / 安全区重算 / 插图回填），浏览器可能把
+    // 滚动位置 clamp 到边界。这里只做一件事：按锚点重新落位；写进度与它无关。
+    window.addEventListener("resize", alignToAnchor);
+    // 转场 / 安全区重算只改文档高度，不会发 resize，但浏览器同样会把滚动位置
+    // clamp 到边界。尺寸变化必然先于 clamp，而观察器在布局完成后才跑，正好补这一步。
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(alignToAnchor).observe(document.body);
+    }
 
-    var restoreAborted = false;
-    var userTouched = false;
-    var touchResetTimer = null;
-    document.addEventListener("touchstart", function() {
-      restoreAborted = true;
-      isRestoring = false;
-    }, { passive: true, once: true });
-    document.addEventListener("touchstart", function() {
-      userTouched = true;
-      if (touchResetTimer) clearTimeout(touchResetTimer);
-    }, { passive: true });
-    document.addEventListener("touchend", function() {
-      if (touchResetTimer) clearTimeout(touchResetTimer);
-      touchResetTimer = setTimeout(function() { userTouched = false; }, 1200);
-    }, { passive: true });
-
-    window.addEventListener("DOMContentLoaded", function() {
-      restoreProgress();
-      for (var i = 0; i < RESTORE_ATTEMPTS.length; i++) {
-        setTimeout(restoreProgress, RESTORE_ATTEMPTS[i]);
+    // 首次落位：文档结构就绪一次，字体度量稳定再一次（字体变了行高就变）。
+    function startReader() {
+      notifyReaderReady();
+      alignToAnchor();
+      if (document.fonts && document.fonts.ready) {
+        document.fonts.ready.then(alignToAnchor).catch(function() {});
       }
-      setTimeout(function() {
-        restoreProgress();
-        isRestoring = false;
-        sampleProgress();
-      }, RESTORE_UNLOCK_MS);
+    }
+    if (document.readyState === "loading") {
+      window.addEventListener("DOMContentLoaded", startReader);
+    } else {
+      startReader();
+    }
+    // 图片 / 字体到位后排版才最终稳定（竖排尤其明显），再落位一次；
+    // 用户已经开读就不打扰。
+    window.addEventListener("load", function() {
+      if (!touched) alignToAnchor();
     });
   ${extraJs ?? ""}
   </script>
@@ -2165,6 +2094,8 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
   const readerAliveRef = useRef(true)
   const htmlGenerationRef = useRef(0)
   const readyGenerationRef = useRef(0)
+  // 本实例是否已经装载过一次：首次要排队等旧实例释放，之后换章 / 换方向直接换
+  const hasLoadedRef = useRef(false)
   const ambientSnapshotRef = useRef({ bgCss: ambientBgCss, enabled: ambientActive })
   ambientSnapshotRef.current = { bgCss: ambientBgCss, enabled: ambientActive }
   const appliedAmbientRef = useRef<{
@@ -2193,7 +2124,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
     }).catch(() => {})
   }, [])
 
-  // 页面就绪或重试时向 WebKit 重放所有已有缓存插图，确保零时序打空
+  // 页面就绪时向 WebKit 重放所有已有缓存插图，避免「图片先到、节点后到」的时序问题
   const replayLoadedImages = useCallback(() => {
     const ctrl = controllerRef.current
     if (!ctrl) return
@@ -2334,15 +2265,24 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
     [activeNovelId, switchingEpisode]
   )
 
-  // 保证 WebViewController 仅在组件彻底卸载（用户退出沉浸全屏）时才 dispose
+  // 退出沉浸全屏时 dispose，并登记到释放闸门：下次进入（或进详情页）的首帧装载
+  // 会等这次释放结束，避免两份长文文档同时驻留导致白屏。
   useEffect(() => {
     return () => {
       readerAliveRef.current = false
       htmlGenerationRef.current += 1
       readyGenerationRef.current = 0
-      try {
-        controllerRef.current?.dispose()
-      } catch {}
+      const ctrl = controllerRef.current
+      registerNovelWebViewRelease(async () => {
+        try {
+          await ctrl?.stopLoading?.()
+        } catch {}
+        try {
+          ctrl?.dispose?.()
+        } catch {}
+        // 让出一轮微任务，别让 dispose 与下一份 loadHTML 挤在同一拍
+        await Promise.resolve()
+      })
     }
   }, [])
 
@@ -2455,13 +2395,25 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
       seriesNavTint: appCustomTintHex(),
     })
 
-    void (async () => {
-      const loaded = await ctrl.loadHTML(html)
-      // loadHTML 被替代/取消时返回 false；旧代次和卸载后的完成不能开闸。
-      if (!loaded || !readerAliveRef.current || generation !== htmlGenerationRef.current) return
-      readyGenerationRef.current = generation
-      syncAmbient()
-    })().catch(() => {})
+    const load = () => {
+      void (async () => {
+        if (!readerAliveRef.current || generation !== htmlGenerationRef.current) return
+        if (ctrl.isDisposed) return
+        const loaded = await ctrl.loadHTML(html)
+        // loadHTML 被替代/取消时返回 false；旧代次和卸载后的完成不能开闸。
+        if (!loaded || !readerAliveRef.current || generation !== htmlGenerationRef.current) return
+        readyGenerationRef.current = generation
+        syncAmbient()
+      })().catch(() => {})
+    }
+
+    // 首帧装载等上一个实例彻底释放；同实例内换章 / 换方向直接换
+    if (hasLoadedRef.current) {
+      load()
+    } else {
+      runAfterNovelWebViewRelease(load)
+      hasLoadedRef.current = true
+    }
 
     return () => {
       if (generation === htmlGenerationRef.current) {

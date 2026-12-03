@@ -132,7 +132,11 @@ function isVirtualNode(v: unknown): v is VirtualNode {
 export function NovelDetailView(props: { novelID: number }) {
   const { novelID } = props
   const cachedNovel = useMemo(() => getCachedNovel(novelID), [novelID])
-  const [novel, setNovel] = useState<PixivNovelDetail | null>(null)
+  // 缓存直出（与插画详情页同构）：有缓存时首帧就是完整主分支，顶栏与内容立刻在，
+  // 不再先走「加载页」再切回来。
+  const [novel, setNovel] = useState<PixivNovelDetail | null>(
+    () => (cachedNovel as PixivNovelDetail | undefined) ?? null
+  )
   const [text, setText] = useState("")
   const [textEmbeddedImages, setTextEmbeddedImages] = useState<Record<string, TextEmbeddedImage> | undefined>(undefined)
   const [textError, setTextError] = useState<string | null>(null)
@@ -242,6 +246,8 @@ export function NovelDetailView(props: { novelID: number }) {
   const novelRef = useLatest(novel)
   const errorRef = useLatest(error)
   const currentPageRef = useLatest(currentPage)
+  // 是否已经出现过一次：用来区分「首次进入」与「从其他页面返回」
+  const readerAppearedRef = useRef(false)
   const recordedIDRef = useRef<number | null>(null)
 
   useEffect(() => {
@@ -582,6 +588,8 @@ export function NovelDetailView(props: { novelID: number }) {
       const clamped = totalPages > 1 ? Math.min(newPage, totalPages) : newPage
       setCurrentPage(clamped)
       const target = totalPages > 1 ? `page-${clamped}` : "novel-top-anchor"
+      // 这里只落页码：旧 chunk 属于上一页，沿用会让恢复跳到错位置。
+      // 跳转落位后 WebView 会把该页实际块（chunk-N）补上报。
       recordNovelProgress(novelID, clamped, undefined, true)
       setJumpTarget({ id: target, nonce: Date.now() })
     },
@@ -728,7 +736,9 @@ export function NovelDetailView(props: { novelID: number }) {
     await ShareSheet.present([`https://www.pixiv.net/novel/show.php?id=${novel.id}`])
   }
 
-  if (loading) {
+  // 缓存直出：有缓存时 novel 从首帧就不为空，直接走主分支（顶栏 / 内容都在）；
+  // 只有完全没有数据时才落到这个占位页，与插画详情页同一口径。
+  if (!novel) {
     return (
       <ZStack>
         {isVirtualNode(ambientBackground) ? (
@@ -743,27 +753,11 @@ export function NovelDetailView(props: { novelID: number }) {
           toolbarBackgroundVisibility={PAGE_TOOLBAR_BACKGROUND_VISIBILITY}
           scrollContentBackground="hidden"
         >
-          <LoadingView />
-        </ScrollView>
-      </ZStack>
-    )
-  }
-  if (error || !novel) {
-    return (
-      <ZStack>
-        {isVirtualNode(ambientBackground) ? (
-          ambientBackground
-        ) : (
-          <Rectangle fill={ambientBackground ?? "clear"} ignoresSafeArea={true} />
-        )}
-        <ScrollView
-          navigationTitle=""
-          navigationBarTitleDisplayMode="inline"
-          toolbarBackground={PAGE_TOOLBAR_BACKGROUND}
-          toolbarBackgroundVisibility={PAGE_TOOLBAR_BACKGROUND_VISIBILITY}
-          scrollContentBackground="hidden"
-        >
-          <ErrorView message={error ?? "小说不存在"} onRetry={load} />
+          {error ? (
+            <ErrorView message={error} onRetry={load} />
+          ) : (
+            <LoadingView />
+          )}
         </ScrollView>
       </ZStack>
     )
@@ -1059,6 +1053,17 @@ export function NovelDetailView(props: { novelID: number }) {
               if (saved?.page && saved.page !== currentPageRef.current) {
                 setCurrentPage(saved.page)
               }
+              // 从其他页面返回：按存档再落一次位。转场会改 WebView 布局，
+              // 滚动位置可能被浏览器 clamp 到边界，这一次主动回位比等事件更可靠。
+              if (readerAppearedRef.current) {
+                // chunk 优先；只有页码（跳页后或旧存档）就退回那一页的分隔条
+                const target =
+                  saved?.chunkId ??
+                  (saved?.page && saved.page > 1 ? `page-${saved.page}` : null)
+                if (target) setJumpTarget({ id: target, nonce: Date.now() })
+              } else {
+                readerAppearedRef.current = true
+              }
             }}
             onDisappear={() => {
               flushNovelProgress()
@@ -1322,6 +1327,8 @@ export function NovelDetailView(props: { novelID: number }) {
             onReady={handleReaderReady}
             onOpenSeries={(id) => requestPixivRoute(`novelSeries:${id}`)}
           />
+        ) : loading ? (
+          <LoadingView />
         ) : (
           <VStack key="novel-text-empty" padding={{ horizontal: 8 }}>
             <Text font="footnote" foregroundStyle="secondaryLabel">

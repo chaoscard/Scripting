@@ -276,11 +276,11 @@ export function NovelInfoSheet(props: NovelInfoSheetProps) {
 
                 <ExpandableIntroduction
                   title="简介"
-                  caption={novel.caption}
+                  caption={novel.caption ?? ""}
                   routeDestination={renderDestination}
                 />
 
-                {novel.tags.length > 0 ? (
+                {novel.tags?.length ? (
                   <VStack alignment="leading" spacing={6}>
                     <Text
                       font="subheadline"
@@ -290,7 +290,7 @@ export function NovelInfoSheet(props: NovelInfoSheetProps) {
                       标签
                     </Text>
                     <FlowLayout spacing={4}>
-                      {novel.tags.map((tag) => (
+                      {(novel.tags ?? []).map((tag) => (
                         <TagChip
                           key={tag.name}
                           name={tag.name}
