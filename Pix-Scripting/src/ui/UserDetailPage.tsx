@@ -683,6 +683,14 @@ export function UserDetailView(props: { userID: number }) {
     )
   }
 
+  // 「信息」组的数据源：行内显示 label：text，单行复制时取裸值 copy；
+  // 末尾的「复制全部信息」复用同一份数据，与图片详情页口径一致。
+  const infoEntries: { label: string; text: string; copy: string }[] = [
+    { label: "用户", text: detail.user.name, copy: detail.user.name },
+    { label: "账户", text: `@${detail.user.account}`, copy: detail.user.account },
+    { label: "UID", text: String(detail.user.id), copy: String(detail.user.id) },
+  ]
+
   return (
     <ZStack
       navigationTitle=""
@@ -881,17 +889,21 @@ export function UserDetailView(props: { userID: number }) {
               }}
             />
             <Menu title="查看信息" systemImage="info.circle">
+              {infoEntries.map((entry) => (
+                <Button
+                  title={`${entry.label}：${entry.text}`}
+                  action={() => void Pasteboard.setString(entry.copy)}
+                />
+              ))}
+              <Divider />
               <Button
-                title={`用户：${detail.user.name}`}
-                action={() => void Pasteboard.setString(detail.user.name)}
-              />
-              <Button
-                title={`账户：@${detail.user.account}`}
-                action={() => void Pasteboard.setString(detail.user.account)}
-              />
-              <Button
-                title={`UID：${detail.user.id}`}
-                action={() => void Pasteboard.setString(String(detail.user.id))}
+                title="复制全部信息"
+                systemImage="doc.on.doc"
+                action={() =>
+                  void Pasteboard.setString(
+                    infoEntries.map((entry) => `${entry.label}：${entry.text}`).join("\n")
+                  )
+                }
               />
             </Menu>
             {!isOwnProfile ? (

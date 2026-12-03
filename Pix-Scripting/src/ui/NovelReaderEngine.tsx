@@ -176,10 +176,19 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
   } | null>(null)
   const ambientTailRef = useRef<Promise<void>>(Promise.resolve())
 
+  // 卸载要显式 dispose：整篇长文文档（含布局树与光栅缓存）不释放的话，
+  // 「进入 → 返回 → 再进入」会让两份文档同时驻留，渲染进程被回收后正文就是纯白。
   useEffect(() => {
     readerAliveRef.current = true
     return () => {
       readerAliveRef.current = false
+      const ctrl = controllerRef.current
+      try {
+        void Promise.resolve(ctrl?.stopLoading?.()).catch(() => {})
+      } catch {}
+      try {
+        ctrl?.dispose?.()
+      } catch {}
     }
   }, [])
 
