@@ -275,13 +275,14 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
         ? verticalBottomPaddingRef.current ?? bottomPaddingRef.current
         : bottomPaddingRef.current
     // 横排写 .immersive-content-wrapper，竖排写 .vertical-container（两者只需命中一个）
+    // 这里只写内边距，**不重定位**：chrome（顶栏 / 配件栏）的收放属于浮层变化，
+    // 不该让正文按陈旧锚点跳一次；真正需要重排的场合（字号 / 宽度 / 插图回填）各自会调。
     const script = `
       var el = document.querySelector('.immersive-content-wrapper') || document.querySelector('.vertical-container');
       if (el) {
         ${typeof top === "number" ? `el.style.paddingTop = "${Math.round(top)}px";` : ""}
         ${typeof bottom === "number" ? `el.style.paddingBottom = "${Math.round(bottom)}px";` : ""}
       }
-      if (window.__novelAlign) window.__novelAlign();
     `
     void ctrl.evaluateJavaScript(script).catch(() => {})
   }, [])

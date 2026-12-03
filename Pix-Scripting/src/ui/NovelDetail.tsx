@@ -242,6 +242,12 @@ export function NovelDetailView(props: { novelID: number }) {
   const capsuleHeight = useFloatingCapsuleHeight()
   const bottomOverlayInset = isAppleMusic ? capsuleHeight : 0
 
+  // 横排正文的底部保留区**只增不减**（见 GeometryReader 内的取 max）。
+  // 顶栏、底栏都是浮在正文之上的覆盖层，正文不该被它们的显隐牵着走：
+  // 配件栏收起会让安全区底边 / 胶囊高度变小，正文若跟着回缩，文档高度就变短，
+  // 浏览器会把 scrollTop 裁到边界，阅读位置当场跳走。取历史最大值后这条路径不存在。
+  const bottomReserveRef = useRef(0)
+
   const guard = useAsyncGuard()
   const novelRef = useLatest(novel)
   const errorRef = useLatest(error)
@@ -1030,7 +1036,17 @@ export function NovelDetailView(props: { novelID: number }) {
 
   return (
     <GeometryReader>
-      {(proxy) => (
+      {(proxy) => {
+        // 横排正文底部保留区：安全区底 + 胶囊实测高度，取历史最大值。
+        // 正文不再为浮球写避让（照插画详情页：浮球是覆盖层，几何由它自己持有），
+        // 文末的呼吸空间由正文自己的 footer 承担；只增不减 ⇒ 文档高度只会变长。
+        // 竖排走自己的 verticalBottomPadding，不参与这里。
+        const bottomReserve = Math.max(
+          bottomReserveRef.current,
+          proxy.safeAreaInsets.bottom + bottomOverlayInset
+        )
+        bottomReserveRef.current = bottomReserve
+        return (
     <ZStack
       alignment="bottom"
       background="systemBackground"
@@ -1310,7 +1326,7 @@ export function NovelDetailView(props: { novelID: number }) {
             ambientAlgorithm={ambientAlgorithm}
             jumpTarget={jumpTarget}
             topPadding={proxy.safeAreaInsets.top}
-            bottomPadding={proxy.safeAreaInsets.bottom + 96 + bottomOverlayInset}
+            bottomPadding={bottomReserve}
             verticalBottomPadding={proxy.safeAreaInsets.bottom + bottomOverlayInset}
             showHeader={false}
             onToggleChrome={() => setChromeVisible((prev) => !prev)}
@@ -1498,7 +1514,8 @@ export function NovelDetailView(props: { novelID: number }) {
       </ZStack>
       {renderFloatingActionLayer()}
     </ZStack>
-      )}
+        )
+      }}
     </GeometryReader>
   )
 }

@@ -874,13 +874,18 @@ ${extraCss ?? ""}
     // 程序定位、布局 clamp 一律不动，所以不需要抑制窗口或跳变白名单。
     var anchorId = resolveRestoreTarget();
     var anchorPage = typeof targetPage === "number" && targetPage > 0 ? targetPage : 1;
+    // 块内偏移：落账那一刻，当前块顶边在视口上方多少（通常为负）。
+    // 带上它，重定位才能停在「读到第几行」，而不是每次都回到块首。
+    var anchorOffset = 0;
 
     function scrollToNovelStart() {
       window.scrollTo(0, 0);
     }
 
+    // 按锚点 + 块内偏移精确还原；幂等 —— 位置本来就对时 delta 为 0，一像素都不动。
     function alignToAnchor() {
       if (!anchorId) {
+        anchorOffset = 0;
         scrollToNovelStart();
         return;
       }
@@ -890,17 +895,12 @@ ${extraCss ?? ""}
         // 不能静默 return，否则位置会停在原处，极端情况下就是文末。
         anchorId = null;
         anchorPage = 1;
+        anchorOffset = 0;
         scrollToNovelStart();
         return;
       }
-      try {
-        el.scrollIntoView({ block: "start", inline: "start", behavior: "instant" });
-      } catch (e) {
-        el.scrollIntoView(true);
-      }
-      // scrollIntoView 在部分 WebKit 版本下会偏，用几何差值补齐（幂等）
-      var delta = el.getBoundingClientRect().top;
-      if (Math.abs(delta) > 2) window.scrollBy(0, delta);
+      var delta = el.getBoundingClientRect().top - anchorOffset;
+      if (Math.abs(delta) > 1) window.scrollBy(0, delta);
     }
     window.__novelAlign = alignToAnchor;
 
@@ -909,6 +909,7 @@ ${extraCss ?? ""}
     window.__novelJump = function(targetId) {
       if (!targetId || !document.getElementById(targetId)) return false;
       anchorId = targetId;
+      anchorOffset = 0;   // 跳转 = 把目标块顶边放到视口顶
       alignToAnchor();
       commitAnchor(true);
       return true;
@@ -987,6 +988,7 @@ ${extraCss ?? ""}
 
     // 记录口径：只认正文文字块（chunk-N）。视口顶部所在的块视为当前块，
     // 分页线 / 插图 / 顶部锚点一律不作为锚点；页码取当前块的 data-page。
+    // 同时记下该块顶边在视口上方多少（anchorOffset），重定位才能停在块内原处。
     function chunkAtViewportStart() {
       var nodes = document.querySelectorAll('[data-chunk-id^="chunk-"]');
       if (nodes.length === 0) return null;
@@ -1006,6 +1008,7 @@ ${extraCss ?? ""}
       if (!current) {
         anchorId = null;
         anchorPage = 1;
+        anchorOffset = 0;
         flushProgress(force);
         return;
       }
@@ -1014,17 +1017,19 @@ ${extraCss ?? ""}
       var pageAttr = parseInt(current.getAttribute("data-page"), 10);
       anchorId = chunkId;
       anchorPage = isNaN(pageAttr) || pageAttr <= 0 ? 1 : pageAttr;
+      anchorOffset = current.getBoundingClientRect().top;
       flushProgress(force);
     }
 
-    // 视口或文档尺寸一变（转场 / 分栏 / 安全区重算 / 插图回填），浏览器可能把
-    // 滚动位置 clamp 到边界。这里只做一件事：按锚点重新落位；写进度与它无关。
-    window.addEventListener("resize", alignToAnchor);
-    // 转场 / 安全区重算只改文档高度，不会发 resize，但浏览器同样会把滚动位置
-    // clamp 到边界。尺寸变化必然先于 clamp，而观察器在布局完成后才跑，正好补这一步。
-    if (typeof ResizeObserver === "function") {
-      new ResizeObserver(alignToAnchor).observe(document.body);
-    }
+    // 只有「宽度变了」才是真的重排（旋转 / 分栏 / 换字号），才需要按锚点重定位。
+    // 高度变化（安全区重算、顶栏底栏收放）不改文字坐标：浏览器会自己维持 scrollTop，
+    // 我们去插手只会把阅读位置拽回上次落账的地方 —— 配件栏一收一弹就跳的根源就在这里。
+    var lastLayoutWidth = window.innerWidth;
+    window.addEventListener("resize", function() {
+      if (Math.abs(window.innerWidth - lastLayoutWidth) < 1) return;
+      lastLayoutWidth = window.innerWidth;
+      alignToAnchor();
+    });
 
     // 首次落位：文档结构就绪一次，字体度量稳定再一次（字体变了行高就变）。
     function startReader() {
