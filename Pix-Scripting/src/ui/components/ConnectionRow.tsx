@@ -1,7 +1,6 @@
 import {
   Button,
   Circle,
-  Device,
   Group,
   HStack,
   Image,
@@ -25,7 +24,7 @@ import { isIllustContentVisible, isNovelContentVisible } from "../../store/conte
 import { isUserFollowed } from "../../store/userFollow"
 import { novelThumbUrlOf, thumbUrlOf } from "../../image/imageLoader"
 import { triggerHaptic } from "../../platform/haptics"
-import { useLayoutMetrics, useUserFollow } from "../Hooks"
+import { useUserFollow } from "../Hooks"
 import { AvatarImage, CachedImage } from "./CachedImage"
 import type { PixivIllustration, PixivNovel, PixivUserPreview } from "../../types"
 
@@ -33,6 +32,8 @@ export const CONNECTION_PREVIEW_GAP = 6
 export const NOVEL_PREVIEW_COVER_RATIO = 0.71
 export const CONNECTION_LIST_HORIZONTAL_PADDING = 8
 export const CONNECTION_CARD_HORIZONTAL_PADDING = 10
+/** 缩略图条的槽位数：弹性排版下靠它维持「恒定三等分」，单件作品也不会被拉成整行大图 */
+export const CONNECTION_PREVIEW_SLOT_COUNT = 3
 
 export type PreviewWorkItem =
   | { kind: "illust"; item: PixivIllustration }
@@ -111,17 +112,12 @@ export function ConnectionRow(props: {
   const [followBusy, setFollowBusy] = useState(false)
   const [filterVersion, setFilterVersion] = useState(0)
 
-  const { width: screenWidth } = useLayoutMetrics()
-  const defaultSide = Math.max(
-    0,
-    Math.floor(
-      (screenWidth -
-        (CONNECTION_LIST_HORIZONTAL_PADDING + CONNECTION_CARD_HORIZONTAL_PADDING) * 2 -
-        CONNECTION_PREVIEW_GAP * 2) /
-        3
-    )
-  )
-  const previewSide = props.previewSide ?? defaultSide
+  // 缩略图边长只有两个来源：
+  // · 调用方给：feed / 列表里由外层实测容器宽算好后传进来，保持既有像素级外观；
+  // · 不给：交给布局自己等分（方形 + 三槽恒定），**绝不**回落到设备屏宽——
+  //   屏宽在 sheet / 分栏 / 台前调度里都不等于容器宽，回落到它会把这一行顶宽，
+  //   进而把整列撑到容器之外，表现就是「内容两侧被裁掉」（iPad 作品信息面板的病灶）。
+  const previewSide = props.previewSide
 
   useEffect(() => {
     const unsubSettings = onSettingsChanged(() => setFilterVersion((v) => v + 1))
@@ -138,6 +134,38 @@ export function ConnectionRow(props: {
   }, [preview, hideNovels, followed, filterVersion])
 
   const { getSource } = useNavigationZoom()
+
+  // 弹性等分（调用方没给边长）时恒定 3 槽：作品不足 3 件就补透明占位，
+  // 这样单件作品仍旧只占 1/3，不会因为「吃满整行」把卡片拔高。
+  const previewSlots: any[] = previewItems.map((item) =>
+    item.kind === "illust" ? (
+      <ConnectionIllustThumbnail
+        key={`illust:${item.item.id}`}
+        illustration={item.item}
+        side={previewSide}
+        priority={priority}
+        isSprint={isSprintRow}
+        onNavigate={props.onNavigate}
+      />
+    ) : (
+      <ConnectionNovelThumbnail
+        key={`novel:${item.item.id}`}
+        novel={item.item}
+        side={previewSide}
+        priority={priority}
+        isSprint={isSprintRow}
+        onNavigate={props.onNavigate}
+      />
+    )
+  )
+  if (previewSide == null && previewSlots.length > 0) {
+    for (let index = previewSlots.length; index < CONNECTION_PREVIEW_SLOT_COUNT; index++) {
+      previewSlots.push(
+        <VStack key={`preview-empty:${index}`} frame={{ maxWidth: "infinity" }} />
+      )
+    }
+  }
+  const previewStripFrame = previewSide == null ? { maxWidth: "infinity" as const } : undefined
 
   async function followWithVisibility(restrict: "public" | "private") {
     if (followBusy) return
@@ -292,37 +320,24 @@ export function ConnectionRow(props: {
         ) : null}
       </HStack>
       {previewItems.length > 0 ? (
-        <HStack spacing={CONNECTION_PREVIEW_GAP}>
-          {previewItems.map((item) =>
-            item.kind === "illust" ? (
-              <ConnectionIllustThumbnail
-                key={`illust:${item.item.id}`}
-                illustration={item.item}
-                side={previewSide}
-                priority={priority}
-                isSprint={isSprintRow}
-                onNavigate={props.onNavigate}
-              />
-            ) : (
-              <ConnectionNovelThumbnail
-                key={`novel:${item.item.id}`}
-                novel={item.item}
-                side={previewSide}
-                priority={priority}
-                isSprint={isSprintRow}
-                onNavigate={props.onNavigate}
-              />
-            )
-          )}
+        <HStack spacing={CONNECTION_PREVIEW_GAP} frame={previewStripFrame}>
+          {previewSlots}
         </HStack>
       ) : props.loading ? (
-        <HStack spacing={CONNECTION_PREVIEW_GAP}>
+        <HStack spacing={CONNECTION_PREVIEW_GAP} frame={previewStripFrame}>
           {[0, 1, 2].map((idx) => (
             <VStack
               key={`placeholder-${idx}`}
               background="tertiarySystemFill"
               clipShape={{ type: "rect", cornerRadius: 6 }}
-              frame={{ width: previewSide, height: previewSide }}
+              frame={
+                previewSide == null
+                  ? { maxWidth: "infinity" }
+                  : { width: previewSide, height: previewSide }
+              }
+              aspectRatio={
+                previewSide == null ? { value: 1, contentMode: "fill" } : undefined
+              }
             />
           ))}
         </HStack>
@@ -333,26 +348,38 @@ export function ConnectionRow(props: {
 
 export function ConnectionIllustThumbnail(props: {
   illustration: PixivIllustration
-  side: number
+  /** 给定边长则固定方框；不传则宽度吃满父级等分、1:1 自长（sheet 里的纯布局路径） */
+  side?: number
   onNavigate?: (route: string) => void
   priority?: number
   isSprint?: boolean
 }) {
   const { getSource } = useNavigationZoom()
+  const side = props.side
+  // 给了边长：严格按方框排版（feed / 列表的老路径，外观不变）；
+  // 没给：只声明「宽度吃满 + 1:1」，尺寸完全由父级等分决定，不参考任何设备宽度。
+  const boxFrame = side != null ? { width: side, height: side } : { maxWidth: "infinity" }
+  const squareAspect = side != null ? undefined : { value: 1, contentMode: "fill" as const }
   const imageElement = (
     <ZStack
-      frame={{ width: props.side, height: props.side }}
+      frame={boxFrame}
+      aspectRatio={squareAspect}
       clipShape={{ type: "rect", cornerRadius: 6 }}
       matchedTransitionSource={getSource(`illust:${props.illustration.id}`)}
     >
       <CachedImage
         url={thumbUrlOf(props.illustration)}
         aspectRatioValue={1}
+        centerCropSquare={side == null}
         useIntrinsicAspectRatio={false}
         cornerRadius={6}
         priority={props.priority}
         isSprint={props.isSprint}
-        frame={{ width: props.side, height: props.side }}
+        frame={
+          side != null
+            ? { width: side, height: side }
+            : { maxWidth: "infinity", maxHeight: "infinity" }
+        }
       />
     </ZStack>
   )
@@ -362,7 +389,7 @@ export function ConnectionIllustThumbnail(props: {
       <Button
         buttonStyle="plain"
         action={() => props.onNavigate!(`illust:${props.illustration.id}`)}
-        frame={{ width: props.side, height: props.side }}
+        frame={boxFrame}
       >
         {imageElement}
       </Button>
@@ -370,10 +397,7 @@ export function ConnectionIllustThumbnail(props: {
   }
 
   return (
-    <AppNavigationLink
-      value={`illust:${props.illustration.id}`}
-      frame={{ width: props.side, height: props.side }}
-    >
+    <AppNavigationLink value={`illust:${props.illustration.id}`} frame={boxFrame}>
       {imageElement}
     </AppNavigationLink>
   )
@@ -381,19 +405,25 @@ export function ConnectionIllustThumbnail(props: {
 
 export function ConnectionNovelThumbnail(props: {
   novel: PixivNovel
-  side: number
+  /** 给定边长则固定方框；不传则宽度吃满父级等分、1:1 自长（sheet 里的纯布局路径） */
+  side?: number
   onNavigate?: (route: string) => void
   priority?: number
   isSprint?: boolean
 }) {
   const { getSource } = useNavigationZoom()
-  const coverWidth = props.side * NOVEL_PREVIEW_COVER_RATIO
-
+  const side = props.side
+  const boxFrame = side != null ? { width: side, height: side } : { maxWidth: "infinity" }
+  const squareAspect = side != null ? undefined : { value: 1, contentMode: "fill" as const }
+  // 封面在槽位里始终是一根居中的竖条（宽 = 槽宽 × 0.71）：
+  // 固定边长时直接把尺寸算好；弹性时把「0.71 装被比例」交给 aspectRatio + fit 自己居中，
+  // 这样一根竖条在不知槽宽多少的情况下也能自己长对。
   const novelElement = (
     <ZStack
       alignment="bottom"
       clipShape={{ type: "rect", cornerRadius: 6 }}
-      frame={{ width: props.side, height: props.side }}
+      frame={boxFrame}
+      aspectRatio={squareAspect}
       matchedTransitionSource={getSource(`novel:${props.novel.id}`)}
     >
       <CachedImage
@@ -401,11 +431,15 @@ export function ConnectionNovelThumbnail(props: {
         aspectRatioValue={NOVEL_PREVIEW_COVER_RATIO}
         centerCropAspect={NOVEL_PREVIEW_COVER_RATIO}
         useIntrinsicAspectRatio={false}
-        contentMode="fill"
+        contentMode={side != null ? "fill" : "fit"}
         cornerRadius={0}
         priority={props.priority}
         isSprint={props.isSprint}
-        frame={{ width: coverWidth, height: props.side }}
+        frame={
+          side != null
+            ? { width: side * NOVEL_PREVIEW_COVER_RATIO, height: side }
+            : { maxWidth: "infinity", maxHeight: "infinity" }
+        }
       />
       <Text
         font="caption2"
@@ -414,7 +448,11 @@ export function ConnectionNovelThumbnail(props: {
         multilineTextAlignment="leading"
         lineLimit={4}
         padding={{ horizontal: 5, vertical: 3 }}
-        frame={{ width: props.side, alignment: "leading" }}
+        frame={
+          side != null
+            ? { width: side, alignment: "leading" }
+            : { maxWidth: "infinity", alignment: "leading" }
+        }
         background="rgba(0, 0, 0, 0.58)"
       >
         {props.novel.title}
@@ -427,7 +465,7 @@ export function ConnectionNovelThumbnail(props: {
       <Button
         buttonStyle="plain"
         action={() => props.onNavigate!(`novel:${props.novel.id}`)}
-        frame={{ width: props.side, height: props.side }}
+        frame={boxFrame}
       >
         {novelElement}
       </Button>
@@ -435,10 +473,7 @@ export function ConnectionNovelThumbnail(props: {
   }
 
   return (
-    <AppNavigationLink
-      value={`novel:${props.novel.id}`}
-      frame={{ width: props.side, height: props.side }}
-    >
+    <AppNavigationLink value={`novel:${props.novel.id}`} frame={boxFrame}>
       {novelElement}
     </AppNavigationLink>
   )
