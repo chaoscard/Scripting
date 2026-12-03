@@ -611,7 +611,7 @@ ${THEME_CSS_VARS}
   a.novel-link { color: var(--accent-color); }
 
   .novel-footer-container {
-    margin-top: 60px;
+    margin-top: 24px;
     padding-top: 24px;
     border-top: 1px solid var(--divider-color);
     display: flex;

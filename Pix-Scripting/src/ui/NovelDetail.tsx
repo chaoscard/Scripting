@@ -226,6 +226,12 @@ export function NovelDetailView(props: { novelID: number }) {
     () => loadSettings().novelImmersiveReaderEnabled
   )
   const [pageLayout, setPageLayout] = useState(() => loadSettings().pageLayout)
+  // 作品流底垫高度（设置项「作品流底垫高度」）：横排文末在避让区之上再留它的一半。
+  // 与搜索结果页 / 足迹看板 / RefreshableScrollView 同口径（feedBottomInset / 2），
+  // 按单流计（不按列数缩放）；随设置实时生效，写法对齐 quickAction 那组 state。
+  const [feedBottomInset, setFeedBottomInset] = useState(
+    () => loadSettings().feedBottomInset
+  )
   const isAppleMusic = pageLayout === "appleMusic"
 
 
@@ -442,6 +448,7 @@ export function NovelDetailView(props: { novelID: number }) {
       setQuickActionPos(settings.quickActionButtonPosition)
       setImmersiveReaderEnabled(settings.novelImmersiveReaderEnabled)
       setPageLayout(settings.pageLayout)
+      setFeedBottomInset(settings.feedBottomInset)
       const current = novelRef.current
       if (current) {
         const isExempt =
@@ -1037,13 +1044,13 @@ export function NovelDetailView(props: { novelID: number }) {
   return (
     <GeometryReader>
       {(proxy) => {
-        // 横排正文底部保留区：安全区底 + 胶囊实测高度，取历史最大值。
+        // 横排正文底部保留区：安全区底 + 胶囊实测高度 + 作品流底垫的一半，取历史最大值。
         // 正文不再为浮球写避让（照插画详情页：浮球是覆盖层，几何由它自己持有），
         // 文末的呼吸空间由正文自己的 footer 承担；只增不减 ⇒ 文档高度只会变长。
         // 竖排走自己的 verticalBottomPadding，不参与这里。
         const bottomReserve = Math.max(
           bottomReserveRef.current,
-          proxy.safeAreaInsets.bottom + bottomOverlayInset
+          proxy.safeAreaInsets.bottom + bottomOverlayInset + Math.round(feedBottomInset / 2)
         )
         bottomReserveRef.current = bottomReserve
         return (
