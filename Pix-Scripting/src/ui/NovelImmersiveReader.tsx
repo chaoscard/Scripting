@@ -882,11 +882,57 @@ ${extraCss ?? ""}
       window.scrollTo(0, 0);
     }
 
-    // 按锚点 + 块内偏移精确还原；幂等 —— 位置本来就对时 delta 为 0，一像素都不动。
-    function alignToAnchor() {
+    // 视口就绪判定：WebView 被移出可见层级（切 tab / 转场）时视口高度会掉到 0，
+    // 这时 scrollBy 会被浏览器 clamp 到「文档高度 - 视口高度」≈ 文末。
+    function isViewportReady() {
+      var doc = document.documentElement;
+      var vh = window.innerHeight || (doc && doc.clientHeight) || 0;
+      if (vh < 2) return false;
+      var sh = Math.max(
+        (document.body && document.body.scrollHeight) || 0,
+        (doc && doc.scrollHeight) || 0
+      );
+      return sh > vh + 1;
+    }
+
+    // 落位重试：视口未就绪 / 落位后仍被 clamp 时按帧重试，直到位置对得上。
+    var alignRaf = 0;
+    var alignRetries = 0;
+    var ALIGN_MAX_RETRIES = 30;
+    var commitOnAlign = false;
+
+    function cancelPendingAlign() {
+      if (alignRaf) {
+        cancelAnimationFrame(alignRaf);
+        alignRaf = 0;
+      }
+      alignRetries = 0;
+    }
+
+    function scheduleAlignRetry() {
+      if (alignRaf) return;
+      if (alignRetries >= ALIGN_MAX_RETRIES) {
+        alignRetries = 0;
+        // 放弃重试：落位没成功就不落账，免得把被 clamp 到的文末写成用户位置
+        commitOnAlign = false;
+        return;
+      }
+      alignRetries++;
+      alignRaf = requestAnimationFrame(alignToAnchorStep);
+    }
+
+    function settleAlign() {
+      if (!commitOnAlign) return;
+      commitOnAlign = false;
+      commitAnchor(true);
+    }
+
+    function alignToAnchorStep() {
+      alignRaf = 0;
       if (!anchorId) {
         anchorOffset = 0;
         scrollToNovelStart();
+        settleAlign();
         return;
       }
       var el = document.getElementById(anchorId);
@@ -897,35 +943,93 @@ ${extraCss ?? ""}
         anchorPage = 1;
         anchorOffset = 0;
         scrollToNovelStart();
+        settleAlign();
+        return;
+      }
+      if (!isViewportReady()) {
+        scheduleAlignRetry();
         return;
       }
       var delta = el.getBoundingClientRect().top - anchorOffset;
       if (Math.abs(delta) > 1) window.scrollBy(0, delta);
+      // 落位后校验：仍对不上说明被浏览器 clamp 了，文档 / 视口还没到最终形态
+      if (Math.abs(el.getBoundingClientRect().top - anchorOffset) > 2) {
+        scheduleAlignRetry();
+        return;
+      }
+      settleAlign();
+    }
+
+    // 按锚点 + 块内偏移精确还原；幂等 —— 位置本来就对时 delta 为 0，一像素都不动。
+    function alignToAnchor() {
+      cancelPendingAlign();
+      alignToAnchorStep();
     }
     window.__novelAlign = alignToAnchor;
 
-    // 显式跳转 = 改写锚点 + 落位 + 把落位后的真实块立刻落账。
-    // 少了最后一步，「跳页」之后进度会退化成只有 page（没有 chunk）。
+    // 显式跳转 = 改写锚点 + 落位 + 落位成功后把真实块立刻落账。
+    // 少了最后一步，「跳页」之后进度会退化成只有 page（没有 chunk）；
+    // 但落位没成功时不能落账 —— 那会把被 clamp 到的文末写成用户位置。
     window.__novelJump = function(targetId) {
       if (!targetId || !document.getElementById(targetId)) return false;
       anchorId = targetId;
       anchorOffset = 0;   // 跳转 = 把目标块顶边放到视口顶
+      commitOnAlign = true;
       alignToAnchor();
-      commitAnchor(true);
       return true;
     };
 
     var touched = false;
     var scrolledSinceTouch = false;
+    var clampGuardY = -1;
+
+    // 文末哨兵：没有手指参与、却贴在文末、且锚点块并不在视口顶 —— 说明滚动位置
+    // 是被浏览器 clamp 过去的（隐藏期间 / 文档变短），按锚点拉回来。
+    function detectClamp() {
+      if (touched || alignRaf || !anchorId) return;
+      if (!isViewportReady()) return;
+      var maxScroll = Math.max(
+        Math.max(
+          (document.body && document.body.scrollHeight) || 0,
+          (document.documentElement && document.documentElement.scrollHeight) || 0
+        ) - (window.innerHeight || document.documentElement.clientHeight || 0),
+        0
+      );
+      if (maxScroll <= 0) return;
+      var y = window.scrollY || window.pageYOffset || 0;
+      if (y < maxScroll - 2) return;
+      if (clampGuardY === y) return;   // 同一位置只试一次，避免自激
+      clampGuardY = y;
+      var el = document.getElementById(anchorId);
+      if (!el) return;
+      if (Math.abs(el.getBoundingClientRect().top - anchorOffset) > 2) alignToAnchor();
+    }
 
     window.addEventListener("scroll", function() {
       if (touched) scrolledSinceTouch = true;
+      else detectClamp();
     }, { passive: true });
 
     document.addEventListener("touchstart", function() {
       touched = true;
       scrolledSinceTouch = false;
+      clampGuardY = -1;
+      // 用户接手：不再替它落位 / 落账
+      cancelPendingAlign();
+      commitOnAlign = false;
     }, { passive: true });
+
+    // 页面重新可见（切回 tab / 从后台回来）时按锚点回位一次：
+    // 隐藏期间滚动位置可能被浏览器 clamp 到文末，而宽度没变不会触发 resize。
+    window.__novelResume = function() {
+      clampGuardY = -1;
+      alignToAnchor();
+    };
+    document.addEventListener("visibilitychange", function() {
+      if (document.visibilityState === "visible" && window.__novelResume) {
+        window.__novelResume();
+      }
+    });
 
     document.addEventListener("touchend", function() {
       // 纯点击没带动滚动：立刻撤销触摸标记，免得随后的程序滚动被当成用户滚动

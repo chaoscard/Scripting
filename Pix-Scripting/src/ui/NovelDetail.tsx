@@ -14,11 +14,13 @@ import {
   Text,
   VStack,
   ZStack,
+  AppEvents,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
+  type ScenePhase,
   type VirtualNode,
 } from "scripting"
 import { appInteractiveGlass } from "./components/glass"
@@ -102,7 +104,7 @@ import { CommentsSheet } from "./comments"
 import { NovelAISheet, type NovelAIMode } from "./aiSheet"
 import { NovelTypographySheet } from "./NovelTypographySheet"
 import { cleanHtmlCaption } from "../api/aiService"
-import { requestPixivRoute } from "../store/routeNavigation"
+import { requestPixivRoute, onActiveTabChanged } from "../store/routeNavigation"
 import { AppNavigationLink, useDualRoute } from "./DualRouteContext"
 import { getActiveZoomNamespace } from "./NavigationZoomContext"
 
@@ -211,6 +213,10 @@ export function NovelDetailView(props: { novelID: number }) {
   const [showInfoCard, setShowInfoCard] = useState(false)
   // 竖排正文的跳转指令：竖排跑在 WebView 里，SwiftUI 滚不到，只能下发给它
   const [jumpTarget, setJumpTarget] = useState<{ id: string; nonce: number } | null>(null)
+  // 可见性恢复信号：通知正文引擎按锚点回位一次（不写进度）。
+  // 页面被隐藏（切 tab / 转场）期间滚动位置可能被浏览器 clamp 到文末，
+  // 而宽度没变不会触发 resize，需要显式通知一次。
+  const [resumeNonce, setResumeNonce] = useState(0)
   const [markerBusy, setMarkerBusy] = useState(false)
   const [quickActionEnabled, setQuickActionEnabled] = useState(
     () => loadSettings().quickActionButtonEnabled
@@ -427,6 +433,23 @@ export function NovelDetailView(props: { novelID: number }) {
   useEffect(() => {
     return () => {
       flushNovelProgress()
+    }
+  }, [])
+
+  // 切回本 Tab / 应用回到前台：通知正文按锚点回位。
+  // onAppear 在 Tab 容器内不可靠，所以用 tab 订阅 + scenePhase 双路。
+  // 文档侧的回位是幂等的：视口未就绪直接跳过，位置本来就对时一像素不动。
+  useEffect(() => {
+    const unsubTab = onActiveTabChanged(() => {
+      setResumeNonce(Date.now())
+    })
+    const onPhase = (phase: ScenePhase) => {
+      if (phase === "active") setResumeNonce(Date.now())
+    }
+    AppEvents.scenePhase.addListener(onPhase)
+    return () => {
+      unsubTab()
+      AppEvents.scenePhase.removeListener(onPhase)
     }
   }, [])
 
@@ -1076,14 +1099,11 @@ export function NovelDetailView(props: { novelID: number }) {
               if (saved?.page && saved.page !== currentPageRef.current) {
                 setCurrentPage(saved.page)
               }
-              // 从其他页面返回：按存档再落一次位。转场会改 WebView 布局，
+              // 从其他页面返回：按锚点再落一次位。转场会改 WebView 布局，
               // 滚动位置可能被浏览器 clamp 到边界，这一次主动回位比等事件更可靠。
+              // 走 resume（带块内偏移、不写进度）而不是 jumpTarget（块顶怼视口顶 + 落账）。
               if (readerAppearedRef.current) {
-                // chunk 优先；只有页码（跳页后或旧存档）就退回那一页的分隔条
-                const target =
-                  saved?.chunkId ??
-                  (saved?.page && saved.page > 1 ? `page-${saved.page}` : null)
-                if (target) setJumpTarget({ id: target, nonce: Date.now() })
+                setResumeNonce(Date.now())
               } else {
                 readerAppearedRef.current = true
               }
@@ -1332,6 +1352,7 @@ export function NovelDetailView(props: { novelID: number }) {
             ambientPalette={ambientPalette}
             ambientAlgorithm={ambientAlgorithm}
             jumpTarget={jumpTarget}
+            resumeNonce={resumeNonce}
             topPadding={proxy.safeAreaInsets.top}
             bottomPadding={bottomReserve}
             verticalBottomPadding={proxy.safeAreaInsets.bottom + bottomOverlayInset}

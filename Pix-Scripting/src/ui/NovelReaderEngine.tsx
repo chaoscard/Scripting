@@ -71,6 +71,12 @@ export interface NovelReaderEngineProps {
   ambientAlgorithm?: AmbientAlgorithm
   /** 目录跳转命令：nonce 变化即执行一次 scrollIntoView */
   jumpTarget?: { id: string; nonce: number } | null
+  /**
+   * 可见性恢复信号：nonce 变化即按锚点回位一次（不写进度）。
+   * 页面被隐藏（切 tab / 转场）期间滚动位置可能被浏览器 clamp 到文末，
+   * 而宽度没变不会触发 resize，需要显式通知一次。
+   */
+  resumeNonce?: number
   /** 内容区上内边距（顶栏避让） */
   topPadding?: number
   /** 内容区下内边距（浮球 / 底部配件栏避让） */
@@ -102,6 +108,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
     ambientPalette,
     ambientAlgorithm,
     jumpTarget,
+    resumeNonce,
     topPadding,
     bottomPadding,
     verticalBottomPadding,
@@ -531,6 +538,16 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
     }
     runJump(jumpTarget.id)
   }, [jumpTarget, runJump])
+
+  // 可见性恢复：按锚点回位一次（文档侧会自行校验视口就绪并按帧重试）
+  useEffect(() => {
+    if (!resumeNonce) return
+    if (readyGenerationRef.current === 0) return
+    const ctrl = controllerRef.current
+    if (!ctrl) return
+    const script = `if (window.__novelResume) { window.__novelResume(); }`
+    void ctrl.evaluateJavaScript(script).catch(() => {})
+  }, [resumeNonce])
 
   // 正文插图异步加载
   useEffect(() => {
