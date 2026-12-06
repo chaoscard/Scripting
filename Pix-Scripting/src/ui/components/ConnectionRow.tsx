@@ -35,6 +35,34 @@ export const CONNECTION_CARD_HORIZONTAL_PADDING = 10
 /** 缩略图条的槽位数：弹性排版下靠它维持「恒定三等分」，单件作品也不会被拉成整行大图 */
 export const CONNECTION_PREVIEW_SLOT_COUNT = 3
 
+/**
+ * 创作者行缩略图槽位边长 —— **全工程唯一真源**。
+ *
+ * 口径：容器实宽 −（列表内边距 + 卡片内边距）×2 − 间隙 ×(槽位数 − 1)，再按槽位数等分。
+ * 必须用**实测容器宽**，绝不回落到设备屏宽（屏宽在 sheet / 分栏 / 台前调度里都不等于容器宽）。
+ *
+ * 两条硬约束：
+ * · 向下取整，避免亚像素把整行顶宽；
+ * · 槽位永远不得吃掉超过容器宽的 1/3 —— 实测值异常（0 / NaN / 负数 / 过大）时宁可不出框，
+ *   也不允许把整行撑到容器之外（1.8.41 「iPad 作品信息面板超宽」的形态）。
+ *
+ * @param containerWidth 宿主实测的容器宽度（GeometryReader 的 proxy.size.width）
+ * @param listPadding 宿主列表的横向内边距；自带 padding 的组件（如详情页创作者行）传 8
+ */
+export function connectionPreviewSide(
+  containerWidth: number,
+  listPadding: number = CONNECTION_LIST_HORIZONTAL_PADDING
+): number {
+  if (!Number.isFinite(containerWidth) || containerWidth <= 0) return 0
+  const available =
+    containerWidth -
+    (listPadding + CONNECTION_CARD_HORIZONTAL_PADDING) * 2 -
+    CONNECTION_PREVIEW_GAP * (CONNECTION_PREVIEW_SLOT_COUNT - 1)
+  const side = Math.floor(available / CONNECTION_PREVIEW_SLOT_COUNT)
+  if (!Number.isFinite(side) || side <= 0) return 0
+  return Math.min(side, Math.floor(containerWidth / CONNECTION_PREVIEW_SLOT_COUNT))
+}
+
 export type PreviewWorkItem =
   | { kind: "illust"; item: PixivIllustration }
   | { kind: "novel"; item: PixivNovel }

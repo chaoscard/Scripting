@@ -14,10 +14,9 @@ import { session } from "../../api/session"
 import { loadSettings, onSettingsChanged } from "../../store/settings"
 import { requestPixivRoute } from "../../store/routeNavigation"
 import {
-  CONNECTION_CARD_HORIZONTAL_PADDING,
   CONNECTION_LIST_HORIZONTAL_PADDING,
-  CONNECTION_PREVIEW_GAP,
   ConnectionRow,
+  connectionPreviewSide,
 } from "./ConnectionRow"
 import { EmptyView, ErrorView, LoadingView } from "./StatusViews"
 import { sheetDetents, sheetTopBar } from "./pageChrome"
@@ -102,15 +101,7 @@ export function RelatedUsersSheet(props: {
         ) : (
           <GeometryReader>
             {(proxy) => {
-              const previewSide = Math.max(
-                0,
-                Math.floor(
-                  (proxy.size.width -
-                    (CONNECTION_LIST_HORIZONTAL_PADDING + CONNECTION_CARD_HORIZONTAL_PADDING) * 2 -
-                    CONNECTION_PREVIEW_GAP * 2) /
-                    3
-                )
-              )
+              const previewSide = connectionPreviewSide(proxy.size.width)
               return (
                 <ScrollView
                   frame={{ maxWidth: "infinity", maxHeight: "infinity" }}

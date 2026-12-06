@@ -177,6 +177,14 @@ export function UserDetailView(props: { userID: number }) {
 
   const guard = useAsyncGuard()
   const followStateVersionRef = useRef(0)
+  // 关注状态真源：与 state 同步，供下面的监听器判断「状态是否真的变了」。
+  // 作品详情页挂载时会**无条件**广播一次关注状态（followDetail / recordUserFollowed），
+  // 主页又始终存活在栈底；若不判等就动分类，从作品返回主页就会被拨回首个分类。
+  const followStateRef = useRef({
+    followed: getEffectiveFollowState(userID).followed,
+    followRestrict: getEffectiveFollowState(userID).restrict,
+  })
+  followStateRef.current = { followed, followRestrict }
   const isOwnProfile = session.userID === userID
   const worksRefreshRef = useRef<() => Promise<void>>(() => Promise.resolve())
 
@@ -243,14 +251,21 @@ export function UserDetailView(props: { userID: number }) {
     return onUserFollowChanged((changedUserID, nextFollowed, nextRestrict) => {
       if (changedUserID !== userID) return
       followStateVersionRef.current++
+      const resolvedRestrict = nextFollowed ? (nextRestrict ?? "public") : null
+      const unchanged =
+        followStateRef.current.followed === nextFollowed &&
+        followStateRef.current.followRestrict === resolvedRestrict
+      followStateRef.current = { followed: nextFollowed, followRestrict: resolvedRestrict }
       setFollowed(nextFollowed)
-      setFollowRestrict(nextFollowed ? (nextRestrict ?? "public") : null)
+      setFollowRestrict(resolvedRestrict)
+      // 状态没变就到此为止：不清空空分类、不重置当前分类。
+      // 用户正在看的作品类别与标签筛选必须原样保住 —— 这是「返回主页不跳分类」的关键。
+      if (unchanged) return
+      // 仅在状态真的变了（关注 / 取关 / 改可见性）时重算各分类是否为空；
+      // 当前分类若仍在可用列表内就保持不变，只有它被摘掉才由下面的兜底 effect 接管。
       setEmptyKinds({})
-      if (nextFollowed && baseKinds.length > 0) {
-        setKind(baseKinds[0])
-      }
     })
-  }, [userID, baseKinds])
+  }, [userID])
 
   useEffect(() => {
     return onSettingsChanged(() => {

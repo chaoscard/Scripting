@@ -31,9 +31,8 @@ import type { PixivUserPreview } from "../types"
 import {
   ConnectionRow,
   connectionPreviewImageURLs,
-  CONNECTION_CARD_HORIZONTAL_PADDING,
+  connectionPreviewSide,
   CONNECTION_LIST_HORIZONTAL_PADDING,
-  CONNECTION_PREVIEW_GAP,
   EmptyView,
   ErrorView,
   LoadMoreTrigger,
@@ -271,12 +270,7 @@ export function UserConnectionsView(props: {
   return (
     <GeometryReader>
       {(proxy) => {
-        const previewSide = Math.max(
-          0,
-          (proxy.size.width -
-            (CONNECTION_LIST_HORIZONTAL_PADDING + CONNECTION_CARD_HORIZONTAL_PADDING) * 2 -
-            CONNECTION_PREVIEW_GAP * 2) / 3
-        )
+        const previewSide = connectionPreviewSide(proxy.size.width)
 
         // 统一顶栏配置
         const toolbarConfig = {

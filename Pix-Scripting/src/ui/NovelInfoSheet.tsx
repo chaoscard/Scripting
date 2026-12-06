@@ -1,6 +1,7 @@
 import {
   Button,
   FlowLayout,
+  GeometryReader,
   HStack,
   Image,
   LazyVStack,
@@ -26,7 +27,7 @@ import {
   RelatedSection,
   TagChip,
 } from "./components"
-import { ConnectionRow } from "./components/ConnectionRow"
+import { ConnectionRow, connectionPreviewSide } from "./components/ConnectionRow"
 import { appGlass, appThemeColor } from "./components/glass"
 import { sheetTopBar } from "./components/pageChrome"
 import { SheetScaffold } from "./components/SheetScaffold"
@@ -330,6 +331,13 @@ function NovelAuthorCard(props: {
   const { user, onFollowSuccess } = props
   const [novels, setNovels] = useState<PixivNovel[]>([])
   const [loading, setLoading] = useState(true)
+  const [hideNovels, setHideNovels] = useState(() => loadSettings().hideNovels)
+  // 容器实测宽度：0 表示尚未量到，此时 connectionPreviewSide 返回 0（不出框），绝不猜屏宽。
+  const [containerWidth, setContainerWidth] = useState(0)
+
+  useEffect(() => {
+    return onSettingsChanged(() => setHideNovels(loadSettings().hideNovels))
+  }, [])
 
   useEffect(() => {
     let ok = true
@@ -348,17 +356,45 @@ function NovelAuthorCard(props: {
 
   const preview: PixivUserPreview = { user, illusts: [], novels, is_muted: false }
 
+  // 缩略图槽位走**实测容器宽**（与「我的关注」同一条 A 路径）：首帧就有确定尺寸的灰框，
+  // 图淡入进去零布局跳变。**绝不**回落到设备屏宽——sheet 在 iPad 上宽窄不一，
+  // 屏宽会把这一行顶宽，把整列撑到容器之外（1.8.41「iPad 作品信息面板超宽」的形态）。
+  //
+  // 本组件位于面板 ScrollView 的滚动内容里，宽度测量放在 background 层：
+  // 背景不参与布局尺寸计算，既拿到实测宽度又不影响排版。
   return (
     <VStack
       alignment="leading"
       spacing={6}
       padding={{ horizontal: 8 }}
       frame={{ maxWidth: "infinity", alignment: "leading" }}
+      background={
+        <GeometryReader>
+          {(proxy) => {
+            const measured = proxy.size.width
+            // 测量发生在渲染期，必须延后到下一个 tick 再写 state（否则触发「渲染中更新」告警）；
+            // 变化超过 1pt 才更新，避免无谓重渲染。
+            setTimeout(() => {
+              setContainerWidth((prev) =>
+                Math.abs(prev - measured) < 1 ? prev : measured
+              )
+            }, 0)
+            return <Rectangle fill="clear" />
+          }}
+        </GeometryReader>
+      }
     >
       <Text font="subheadline" fontWeight="semibold" foregroundStyle="secondaryLabel">
         创作者
       </Text>
-      <ConnectionRow preview={preview} loading={loading} onFollowSuccess={onFollowSuccess} />
+      <ConnectionRow
+        preview={preview}
+        loading={loading}
+        // 本组件自带 horizontal 8 内边距，所以公式里的「列表内边距」也按 8 扣一次。
+        previewSide={connectionPreviewSide(containerWidth, 8)}
+        hideNovels={hideNovels}
+        onFollowSuccess={onFollowSuccess}
+      />
     </VStack>
   )
 }
