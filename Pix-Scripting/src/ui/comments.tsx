@@ -36,7 +36,7 @@ import {
 } from "../api/pixiv"
 import { session } from "../api/session"
 import { triggerHaptic } from "../platform/haptics"
-import { loadSettings } from "../store/settings"
+import { getPreferredColorScheme, loadSettings } from "../store/settings"
 import { requestPixivRoute } from "../store/routeNavigation"
 import { dedupeByID, mergeUniqueByID } from "./Hooks"
 import type { PixivComment } from "../types"
@@ -1084,12 +1084,15 @@ function EmotePickerPanel(props: {
       ? "全部"
       : PIXIV_STAMP_CATEGORIES.find((c) => c.key === categoryKey)?.title ?? "分类"
   const themeColor = appThemeColor("systemBlue") as Color
+  const preferredColorScheme = getPreferredColorScheme()
 
   return (
     <VStack
       spacing={8}
       padding={{ horizontal: 16, vertical: 10 }}
       presentationCompactAdaptation="popover"
+      preferredColorScheme={preferredColorScheme}
+      environments={{ colorScheme: preferredColorScheme }}
       frame={{ width: 344, height: 280 }}
     >
       {/* 顶部菜单切换栏 */}

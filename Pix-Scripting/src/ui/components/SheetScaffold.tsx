@@ -2,10 +2,13 @@ import {
   NavigationStack,
   VStack,
   ZStack,
+  useEffect,
+  useState,
   type Color,
   type PresentationDetent,
   type VirtualNode,
 } from "scripting"
+import { getPreferredColorScheme, onSettingsChanged } from "../../store/settings"
 import { PrivacyShield } from "./PrivacyShield"
 import { sheetDetents } from "./pageChrome"
 
@@ -49,6 +52,16 @@ export function SheetScaffold(props: SheetScaffoldProps) {
     children,
   } = props
 
+  const [preferredColorScheme, setPreferredColorScheme] = useState(() =>
+    getPreferredColorScheme()
+  )
+
+  useEffect(() => {
+    return onSettingsChanged(() => {
+      setPreferredColorScheme(getPreferredColorScheme())
+    })
+  }, [])
+
   const effectiveDetents = detents ?? sheetDetents()
   const contentNode = children ?? <VStack />
 
@@ -58,6 +71,8 @@ export function SheetScaffold(props: SheetScaffoldProps) {
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
         presentationDetents={effectiveDetents}
         presentationDragIndicator={dragIndicator}
+        preferredColorScheme={preferredColorScheme}
+        environments={{ colorScheme: preferredColorScheme }}
         tint={tint}
       >
         {contentNode}
@@ -71,6 +86,8 @@ export function SheetScaffold(props: SheetScaffoldProps) {
       frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
       presentationDetents={effectiveDetents}
       presentationDragIndicator={dragIndicator}
+      preferredColorScheme={preferredColorScheme}
+      environments={{ colorScheme: preferredColorScheme }}
       tint={tint}
     >
       <NavigationStack
