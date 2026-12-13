@@ -1,6 +1,7 @@
 import { useEffect, useState } from "scripting"
 import { Script, ZStack } from "scripting"
 import { RootView } from "./src/ui/appRoot"
+import { PermissionGateView } from "./src/ui/components/PermissionGateView"
 import { getPreferredColorScheme, onSettingsChanged } from "./src/store/settings"
 import {
   bootstrapStorage,
@@ -9,27 +10,33 @@ import {
   flushAllCaches,
   seedIfRoute,
 } from "./src/bootstrap"
+import { hasCompletedPermissionGuide } from "./src/platform/permissions"
 import { triggerResumeSync } from "./src/store/historySync"
 import { abortAllAITasks } from "./src/api/aiService"
 import { requestPixivRoute } from "./src/store/routeNavigation"
 import { useIsFullScreen } from "./src/ui/FullScreenState"
 import { DownloadTaskManager } from "./src/downloader/downloadTaskManager"
 
-// 顶层初始化：首次挂载 Tab 时执行存储准备与服务预热
-bootstrapStorage().catch(() => {})
-startBackgroundServices()
-
-const startupRoute =
-  (Script.queryParameters?.route as string | undefined) ||
-  (Script.widgetParameter
-    ? (Script.widgetParameter.includes(":") ? Script.widgetParameter : `illust:${Script.widgetParameter}`)
-    : null)
-if (startupRoute && typeof startupRoute === "string") {
-  seedIfRoute(startupRoute)
-  requestPixivRoute(startupRoute)
+async function prepareHomeApp() {
+  const startupRoute =
+    (Script.queryParameters?.route as string | undefined) ||
+    (Script.widgetParameter
+      ? (Script.widgetParameter.includes(":") ? Script.widgetParameter : `illust:${Script.widgetParameter}`)
+      : null)
+  if (startupRoute && typeof startupRoute === "string") {
+    seedIfRoute(startupRoute)
+    requestPixivRoute(startupRoute)
+  }
+  await bootstrapStorage()
+  startBackgroundServices()
 }
 
-export default function HomeScreenEntry() {
+// 已完成权限引导时，沿用顶层极速预热；未完成时交由 PermissionGateView 在用户同意后初始化
+if (hasCompletedPermissionGuide()) {
+  prepareHomeApp().catch(() => {})
+}
+
+function HomeScreenMainContent() {
   const isFull = useIsFullScreen()
   const [preferredColorScheme, setPreferredColorScheme] = useState(() =>
     getPreferredColorScheme()
@@ -95,4 +102,19 @@ export default function HomeScreenEntry() {
       <RootView />
     </ZStack>
   )
+}
+
+export default function HomeScreenEntry() {
+  const [needGate] = useState(() => !hasCompletedPermissionGuide())
+
+  if (needGate) {
+    return (
+      <PermissionGateView
+        onPrepareApp={prepareHomeApp}
+        renderApp={() => <HomeScreenMainContent />}
+      />
+    )
+  }
+
+  return <HomeScreenMainContent />
 }

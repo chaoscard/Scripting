@@ -10,6 +10,7 @@ import {
   type Color,
 } from "scripting"
 import { triggerHaptic } from "../../platform/haptics"
+import { appCustomTint, appThemeColor } from "./glass"
 import { sheetTopBar } from "./pageChrome"
 import { SheetScaffold } from "./SheetScaffold"
 import { shadowAura } from "./shadow"
@@ -90,6 +91,8 @@ const FEATURE_LIST: FeatureItem[] = [
 
 export function FeatureHighlightsSheet(props: { onClose: () => void }) {
   const { onClose } = props
+  const customTint = appCustomTint()
+  const buttonTint = appThemeColor("systemBlue")
 
   const handleDismiss = () => {
     try {
@@ -99,7 +102,7 @@ export function FeatureHighlightsSheet(props: { onClose: () => void }) {
   }
 
   return (
-    <SheetScaffold detents={["large"]}>
+    <SheetScaffold detents={["large"]} tint={customTint}>
       <VStack
         spacing={0}
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
@@ -212,14 +215,15 @@ export function FeatureHighlightsSheet(props: { onClose: () => void }) {
               ))}
             </VStack>
 
-            {/* 开始探索按钮：无外层分割背景色，自然整体上移 */}
+            {/* 开始探索按钮：玻璃主按钮并跟随自定义色调 */}
             <VStack
               padding={{ top: 12 }}
               frame={{ maxWidth: "infinity" }}
             >
               <Button
                 action={handleDismiss}
-                buttonStyle="borderedProminent"
+                buttonStyle="glassProminent"
+                tint={buttonTint}
                 controlSize="large"
                 frame={{ maxWidth: "infinity" }}
               >

@@ -193,8 +193,11 @@ class DownloadTaskManagerImpl {
   private listeners = new Set<() => void>()
   private notifyTimer: any = null
   private signalPollTimer: any = null
+  private initialized = false
 
-  constructor() {
+  initialize(): void {
+    if (this.initialized) return
+    this.initialized = true
     this.ensureTaskDirectory()
     this.rehydrateExistingTasks()
   }
@@ -436,6 +439,7 @@ class DownloadTaskManagerImpl {
    * 获取全部任务列表
    */
   getAllTasks(): DownloadTaskItem[] {
+    this.initialize()
     return this.taskOrder
       .map((id) => this.tasks.get(id)?.item)
       .filter((it): it is DownloadTaskItem => Boolean(it))
@@ -446,6 +450,7 @@ class DownloadTaskManagerImpl {
    * 获取当前活跃任务
    */
   getActiveTask(): DownloadTaskItem | undefined {
+    this.initialize()
     if (this.activeTaskId) {
       return this.tasks.get(this.activeTaskId)?.item
     }
@@ -456,6 +461,7 @@ class DownloadTaskManagerImpl {
    * 获取指定任务
    */
   getTask(taskId: string): DownloadTaskItem | undefined {
+    this.initialize()
     return this.tasks.get(taskId)?.item
   }
 
@@ -472,6 +478,7 @@ class DownloadTaskManagerImpl {
     metadata?: Record<string, any>
     runner: TaskRunner
   }): Promise<string> {
+    this.initialize()
     const taskId =
       options.taskId || `task_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`
     const taskDir = this.getTaskDir(taskId)

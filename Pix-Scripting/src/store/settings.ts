@@ -774,6 +774,32 @@ function emitChanged(): void {
   }
 }
 
+const CACHED_CUSTOM_TINT_STORAGE_KEY = "pix_cached_custom_tint_v1"
+
+function syncCachedCustomTint(settings: AppSettings): void {
+  try {
+    if (typeof Storage === "undefined") return
+    if (settings.glassCustomTintEnabled && settings.glassTintColor) {
+      Storage.set(CACHED_CUSTOM_TINT_STORAGE_KEY, settings.glassTintColor)
+    } else {
+      Storage.remove(CACHED_CUSTOM_TINT_STORAGE_KEY)
+    }
+  } catch {}
+}
+
+/**
+ * 免 FileManager 读取最近一次保存的自定义色调（供权限说明弹窗在尚未授权文件权限时使用）
+ */
+export function getCachedCustomTint(): string | undefined {
+  try {
+    if (typeof Storage === "undefined") return undefined
+    const v = Storage.get<string>(CACHED_CUSTOM_TINT_STORAGE_KEY)
+    return typeof v === "string" && v.trim().length > 0 ? v : undefined
+  } catch {
+    return undefined
+  }
+}
+
 export function loadSettings(): AppSettings {
   if (cachedSettings) return cachedSettings
 
@@ -806,6 +832,7 @@ export function loadSettings(): AppSettings {
 
   const merged = parseSettings(stored ?? {})
   cachedSettings = merged
+  syncCachedCustomTint(merged)
   if (needPersist || !FileManager.existsSync(path)) {
     persistSettings(merged)
   } else {
@@ -821,6 +848,7 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   const success = persistSettings(next)
   if (success) {
     cachedSettings = next
+    syncCachedCustomTint(next)
     emitChanged()
     return next
   }

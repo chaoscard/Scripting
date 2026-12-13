@@ -189,3 +189,12 @@ export function triggerHaptic(arg1?: HapticFeedbackType | number, arg2?: number)
     // 静默降级，确保任意极端环境都不会抛出异常或中断交互
   }
 }
+
+/**
+ * 仅触发系统标准 UIKit 震动（免 FileManager、不调用 PRO Core Haptics，供权限引导页使用）
+ */
+export function triggerStandardHaptic(type: HapticFeedbackType = "light"): void {
+  try {
+    triggerStandardUIKitHaptic(type)
+  } catch {}
+}
