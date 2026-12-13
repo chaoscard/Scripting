@@ -128,8 +128,11 @@ function MenuPickerRow<T extends string>(props: {
   )
 }
 
-export function NovelTypographySheet(props: { onClose?: () => void }) {
-  const { onClose } = props
+export function NovelTypographySheet(props: {
+  onClose?: () => void
+  allowContentWidth?: boolean
+}) {
+  const { onClose, allowContentWidth = Device.isiPad } = props
   const [settings, setSettings] = useState<NovelReaderSettings>(() => loadNovelReaderSettings())
   const [isPickingFont, setIsPickingFont] = useState(false)
   const [isPickingBg, setIsPickingBg] = useState(false)
@@ -882,9 +885,11 @@ export function NovelTypographySheet(props: { onClose?: () => void }) {
                 menuTextColor={menuTextColor}
                 menuIconColor={menuIconColor}
                 options={[
+                  { value: "tight", label: "极紧" },
                   { value: "compact", label: "紧凑" },
-                  { value: "normal", label: "适中" },
+                  { value: "normal", label: "标准" },
                   { value: "loose", label: "宽松" },
+                  { value: "wide", label: "超宽" },
                 ]}
                 onSelect={(val) => updateSetting({ paragraphSpacing: val })}
               />
@@ -898,9 +903,11 @@ export function NovelTypographySheet(props: { onClose?: () => void }) {
                 menuTextColor={menuTextColor}
                 menuIconColor={menuIconColor}
                 options={[
+                  { value: "extra_tight", label: "极紧" },
                   { value: "tight", label: "紧凑" },
                   { value: "normal", label: "标准" },
                   { value: "wide", label: "宽松" },
+                  { value: "extra_wide", label: "超宽" },
                 ]}
                 onSelect={(val) => updateSetting({ letterSpacing: val })}
               />
@@ -914,14 +921,16 @@ export function NovelTypographySheet(props: { onClose?: () => void }) {
                 menuTextColor={menuTextColor}
                 menuIconColor={menuIconColor}
                 options={[
-                  { value: "narrow", label: "较窄" },
-                  { value: "normal", label: "适中" },
-                  { value: "wide", label: "较宽" },
+                  { value: "full", label: "极紧" },
+                  { value: "narrow", label: "紧凑" },
+                  { value: "normal", label: "标准" },
+                  { value: "wide", label: "宽松" },
+                  { value: "extra_wide", label: "超宽" },
                 ]}
                 onSelect={(val) => updateSetting({ pageMargin: val })}
               />
 
-              {isHorizontal && Device.isiPad ? (
+              {isHorizontal && allowContentWidth ? (
                 <VStack spacing={0} frame={{ maxWidth: "infinity" }}>
                   <Divider padding={{ leading: 16 }} />
                   <MenuPickerRow<NovelContentWidth>

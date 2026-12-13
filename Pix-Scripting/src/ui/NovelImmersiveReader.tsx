@@ -56,8 +56,8 @@ import { useSeriesEpisodeNav, type SeriesEpisodeNavState } from "./SeriesEpisode
 import { triggerHaptic } from "../platform/haptics"
 import {
   buildTypographyPayload,
+  disposeNovelWebViewController,
   getLocalImageDataUrl,
-  registerNovelWebViewRelease,
   renderNovelParagraphsHtml,
   resolveUploadedImageUrl,
   runAfterNovelWebViewRelease,
@@ -192,8 +192,7 @@ function buildInitialPaperOverrideCss(tp: NovelTypographyPayload): string {
     --novel-paragraph-gap-v: ${tp.paragraphGapV};
     --novel-empty-line-h: ${tp.emptyLineH};
     --novel-empty-line-v: ${tp.emptyLineV};
-    --novel-side-padding-mobile: ${tp.sidePaddingMobile};
-    --novel-side-padding-wide: ${tp.sidePaddingWide};
+    --novel-side-padding: ${tp.sidePadding};
     --novel-content-max-width: ${tp.contentMaxWidth};
     --novel-text-align: ${tp.textAlign};
     --novel-strong-weight: ${tp.strongWeight};
@@ -307,8 +306,7 @@ function buildSharedAmbientAndTypographyJs(
       if (config.paragraphGapV) root.style.setProperty("--novel-paragraph-gap-v", config.paragraphGapV);
       if (config.emptyLineH) root.style.setProperty("--novel-empty-line-h", config.emptyLineH);
       if (config.emptyLineV) root.style.setProperty("--novel-empty-line-v", config.emptyLineV);
-      if (config.sidePaddingMobile) root.style.setProperty("--novel-side-padding-mobile", config.sidePaddingMobile);
-      if (config.sidePaddingWide) root.style.setProperty("--novel-side-padding-wide", config.sidePaddingWide);
+      if (config.sidePadding) root.style.setProperty("--novel-side-padding", config.sidePadding);
       if (config.contentMaxWidth) root.style.setProperty("--novel-content-max-width", config.contentMaxWidth);
       if (config.textAlign) root.style.setProperty("--novel-text-align", config.textAlign);
       if (config.strongWeight) root.style.setProperty("--novel-strong-weight", config.strongWeight);
@@ -414,6 +412,8 @@ interface BuildHtmlOptions {
   extraCss?: string
   /** 追加到文档脚本末尾的 JS（详情页的 data-* 事件委托） */
   extraJs?: string
+  /** 是否允许应用「大屏版心」（仅 iPad 全屏/沉浸模式生效，分栏模式不跟随） */
+  allowContentWidth?: boolean
   /** 章节翻页器（文末页脚）的色调；未设置时跟随正文强调色 */
   seriesNavTint?: string
 }
@@ -439,9 +439,13 @@ export function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string 
     renderInline,
     extraCss,
     extraJs,
+    allowContentWidth,
     seriesNavTint,
   } = options
-  const tp = buildTypographyPayload(settings, { includeCustomBgDataUrl: true })
+  const tp = buildTypographyPayload(settings, {
+    includeCustomBgDataUrl: true,
+    allowContentWidth,
+  })
   const effectiveAmbientActive = Boolean(ambientActive && !tp.paperActive)
   const hasCustomBgImage = tp.customBgActive && Boolean(tp.customBgDataUrl)
   const ambientBgCss = propBgCss || "transparent"
@@ -627,16 +631,14 @@ ${buildPaperBgLayerCss(tp)}
     box-sizing: border-box;
     padding-top: 68px;
     padding-bottom: 100px;
-    padding-left: max(var(--novel-side-padding-wide, 24px), env(safe-area-inset-left));
-    padding-right: max(var(--novel-side-padding-wide, 24px), env(safe-area-inset-right));
+    padding-left: max(var(--novel-side-padding, 16px), env(safe-area-inset-left));
+    padding-right: max(var(--novel-side-padding, 16px), env(safe-area-inset-right));
   }
 
   @media (max-width: 480px) {
     .immersive-content-wrapper {
       padding-top: 64px;
       padding-bottom: 90px;
-      padding-left: max(var(--novel-side-padding-mobile, 18px), env(safe-area-inset-left));
-      padding-right: max(var(--novel-side-padding-mobile, 18px), env(safe-area-inset-right));
     }
   }
 
@@ -650,6 +652,11 @@ ${buildPaperBgLayerCss(tp)}
     padding-bottom: 18px;
   }
 
+  .text-chunk-block {
+    content-visibility: auto;
+    contain-intrinsic-size: auto 600px;
+  }
+
   .paragraph {
     margin: 0 0 var(--novel-paragraph-gap-h, 1.15em) 0;
     word-wrap: break-word;
@@ -658,13 +665,13 @@ ${buildPaperBgLayerCss(tp)}
     line-break: strict;
     hanging-punctuation: allow-end last;
   }
-  body[data-indent="one"] .paragraph:not([data-has-indent="1"]) {
+  body[data-indent="one"] .paragraph {
     text-indent: 1em;
   }
-  body[data-indent="two"] .paragraph:not([data-has-indent="1"]) {
+  body[data-indent="two"] .paragraph {
     text-indent: 2em;
   }
-  body[data-indent="four"] .paragraph:not([data-has-indent="1"]) {
+  body[data-indent="four"] .paragraph {
     text-indent: 4em;
   }
   .empty-line {
@@ -1394,9 +1401,13 @@ export function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
     renderInline,
     extraCss,
     extraJs,
+    allowContentWidth,
     seriesNavTint,
   } = options
-  const tp = buildTypographyPayload(settings, { includeCustomBgDataUrl: true })
+  const tp = buildTypographyPayload(settings, {
+    includeCustomBgDataUrl: true,
+    allowContentWidth,
+  })
   const effectiveAmbientActive = Boolean(ambientActive && !tp.paperActive)
   const hasCustomBgImage = tp.customBgActive && Boolean(tp.customBgDataUrl)
   const ambientBgCss = propBgCss || "transparent"
@@ -1577,8 +1588,8 @@ ${buildPaperBgLayerCss(tp)}
     box-sizing: border-box;
     padding-top: ${verticalPaddingPx(topPadding, 76)};
     padding-bottom: ${verticalPaddingPx(options.verticalBottomPadding ?? bottomPadding, 64)};
-    padding-left: max(var(--novel-side-padding-wide, 24px), env(safe-area-inset-left));
-    padding-right: max(var(--novel-side-padding-wide, 24px), env(safe-area-inset-right));
+    padding-left: max(var(--novel-side-padding, 16px), env(safe-area-inset-left));
+    padding-right: max(var(--novel-side-padding, 16px), env(safe-area-inset-right));
     overflow-x: auto;
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
@@ -1628,13 +1639,13 @@ ${buildPaperBgLayerCss(tp)}
     word-break: break-all;
     hanging-punctuation: allow-end last;
   }
-  body[data-indent="one"] .paragraph:not([data-has-indent="1"]) {
+  body[data-indent="one"] .paragraph {
     text-indent: 1em;
   }
-  body[data-indent="two"] .paragraph:not([data-has-indent="1"]) {
+  body[data-indent="two"] .paragraph {
     text-indent: 2em;
   }
-  body[data-indent="four"] .paragraph:not([data-has-indent="1"]) {
+  body[data-indent="four"] .paragraph {
     text-indent: 4em;
   }
   .tcy {
@@ -2611,17 +2622,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
       readerAliveRef.current = false
       htmlGenerationRef.current += 1
       readyGenerationRef.current = 0
-      const ctrl = controllerRef.current
-      registerNovelWebViewRelease(async () => {
-        try {
-          await ctrl?.stopLoading?.()
-        } catch {}
-        try {
-          ctrl?.dispose?.()
-        } catch {}
-        // 让出一轮微任务，别让 dispose 与下一份 loadHTML 挤在同一拍
-        await Promise.resolve()
-      })
+      disposeNovelWebViewController(controllerRef.current)
     }
   }, [])
 
@@ -2731,6 +2732,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
       imageCache: imageCacheRef.current,
       ambientActive,
       ambientBgCss,
+      allowContentWidth: Device.isiPad,
       seriesNavTint: appCustomTintHex(),
     })
     sentCustomBgKeyRef.current =
@@ -2800,6 +2802,7 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
     const needBgDataUrl = desiredKey !== sentCustomBgKeyRef.current
     const payload = buildTypographyPayload(settings, {
       includeCustomBgDataUrl: needBgDataUrl,
+      allowContentWidth: Device.isiPad,
     })
     if (needBgDataUrl) {
       sentCustomBgKeyRef.current = desiredKey
@@ -3064,7 +3067,12 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
         sheet={{
           isPresented: showTypography,
           onChanged: setShowTypography,
-          content: <NovelTypographySheet onClose={() => setShowTypography(false)} />,
+          content: (
+            <NovelTypographySheet
+              allowContentWidth={Device.isiPad}
+              onClose={() => setShowTypography(false)}
+            />
+          ),
         }}
       />
 

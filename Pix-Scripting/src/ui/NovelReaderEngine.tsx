@@ -34,8 +34,8 @@ import { useSeriesEpisodeNav } from "./SeriesEpisodePager"
 import { buildImmersiveHtml } from "./NovelImmersiveReader"
 import {
   buildTypographyPayload,
+  disposeNovelWebViewController,
   getLocalImageDataUrl,
-  registerNovelWebViewRelease,
   resolveUploadedImageUrl,
   runAfterNovelWebViewRelease,
 } from "./novelReaderShared"
@@ -85,6 +85,8 @@ export interface NovelReaderEngineProps {
   verticalBottomPadding?: number
   /** 是否在 HTML 内渲染 H1 标题（详情页传 false，标题已在信息卡片里） */
   showHeader?: boolean
+  /** 是否允许应用「大屏版心」（仅 iPad 全屏生效，分栏模式不跟随） */
+  allowContentWidth?: boolean
   onToggleChrome?: () => void
   onProgressChange?: (page: number, chunkId?: string) => void
   onReady?: (totalPages: number, chapters: NovelChapterEntry[]) => void
@@ -113,6 +115,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
     bottomPadding,
     verticalBottomPadding,
     showHeader = true,
+    allowContentWidth = false,
     onToggleChrome,
     onProgressChange,
     onReady,
@@ -201,17 +204,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
     readerAliveRef.current = true
     return () => {
       readerAliveRef.current = false
-      const ctrl = controllerRef.current
-      registerNovelWebViewRelease(async () => {
-        try {
-          await ctrl?.stopLoading?.()
-        } catch {}
-        try {
-          ctrl?.dispose?.()
-        } catch {}
-        // 让出一轮微任务，别让 dispose 与新实例的 loadHTML 挤在同一拍
-        await Promise.resolve()
-      })
+      disposeNovelWebViewController(controllerRef.current)
     }
   }, [])
 
@@ -424,6 +417,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
       topPadding,
       bottomPadding,
       verticalBottomPadding: verticalBottomPadding ?? bottomPadding,
+      allowContentWidth,
       seriesNavTint: appCustomTintHex(),
     })
     sentCustomBgKeyRef.current =
@@ -476,6 +470,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
     const needBgDataUrl = desiredKey !== sentCustomBgKeyRef.current
     const payload = buildTypographyPayload(settings, {
       includeCustomBgDataUrl: needBgDataUrl,
+      allowContentWidth,
     })
     if (needBgDataUrl) {
       sentCustomBgKeyRef.current = desiredKey
@@ -489,7 +484,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
     `
     void ctrl.evaluateJavaScript(script).catch(() => {})
     syncAmbient()
-  }, [settings, syncAmbient])
+  }, [settings, allowContentWidth, syncAmbient])
 
   // 环境光热更新
   useEffect(() => {

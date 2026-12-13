@@ -204,8 +204,7 @@ export interface NovelTypographyPayload {
   paragraphGapV: string
   emptyLineH: string
   emptyLineV: string
-  sidePaddingMobile: string
-  sidePaddingWide: string
+  sidePadding: string
   contentMaxWidth: string
   textAlign: NovelTextAlign
   indentMode: NovelParagraphIndent
@@ -228,7 +227,7 @@ export interface NovelTypographyPayload {
  */
 export function buildTypographyPayload(
   settings: NovelReaderSettings,
-  options?: { includeCustomBgDataUrl?: boolean }
+  options?: { includeCustomBgDataUrl?: boolean; allowContentWidth?: boolean }
 ): NovelTypographyPayload {
   const fontFamily = resolveFontFamily(settings)
   const weights = resolveTypographyWeights(settings.fontWeight)
@@ -236,58 +235,82 @@ export function buildTypographyPayload(
   const lineHeight = settings.lineHeightRatio.toFixed(2)
 
   const letterSpacingH =
-    settings.letterSpacing === "tight"
+    settings.letterSpacing === "extra_tight"
+      ? "-0.02em"
+      : settings.letterSpacing === "tight"
       ? "0em"
       : settings.letterSpacing === "wide"
       ? "0.07em"
+      : settings.letterSpacing === "extra_wide"
+      ? "0.12em"
       : "0.03em"
   const letterSpacingV =
-    settings.letterSpacing === "tight"
+    settings.letterSpacing === "extra_tight"
+      ? "0em"
+      : settings.letterSpacing === "tight"
       ? "0.02em"
       : settings.letterSpacing === "wide"
       ? "0.11em"
+      : settings.letterSpacing === "extra_wide"
+      ? "0.17em"
       : "0.06em"
 
   const paragraphGapH =
-    settings.paragraphSpacing === "compact"
+    settings.paragraphSpacing === "tight"
+      ? "0.35em"
+      : settings.paragraphSpacing === "compact"
       ? "0.65em"
       : settings.paragraphSpacing === "loose"
       ? "1.65em"
+      : settings.paragraphSpacing === "wide"
+      ? "2.2em"
       : "1.15em"
   const paragraphGapV =
-    settings.paragraphSpacing === "compact"
+    settings.paragraphSpacing === "tight"
+      ? "3px"
+      : settings.paragraphSpacing === "compact"
       ? "6px"
       : settings.paragraphSpacing === "loose"
       ? "18px"
+      : settings.paragraphSpacing === "wide"
+      ? "26px"
       : "10px"
 
   const emptyLineH =
-    settings.paragraphSpacing === "compact"
+    settings.paragraphSpacing === "tight"
+      ? "0.55em"
+      : settings.paragraphSpacing === "compact"
       ? "0.75em"
       : settings.paragraphSpacing === "loose"
       ? "1.45em"
+      : settings.paragraphSpacing === "wide"
+      ? "1.85em"
       : "1.1em"
   const emptyLineV =
-    settings.paragraphSpacing === "compact"
+    settings.paragraphSpacing === "tight"
+      ? "8px"
+      : settings.paragraphSpacing === "compact"
       ? "10px"
       : settings.paragraphSpacing === "loose"
       ? "20px"
+      : settings.paragraphSpacing === "wide"
+      ? "28px"
       : "14px"
 
-  const sidePaddingMobile =
-    settings.pageMargin === "narrow"
+  const sidePadding =
+    settings.pageMargin === "full"
+      ? "8px"
+      : settings.pageMargin === "narrow"
       ? "12px"
       : settings.pageMargin === "wide"
-      ? "28px"
-      : "18px"
-  const sidePaddingWide =
-    settings.pageMargin === "narrow"
-      ? "18px"
-      : settings.pageMargin === "wide"
-      ? "44px"
-      : "24px"
+      ? "24px"
+      : settings.pageMargin === "extra_wide"
+      ? "32px"
+      : "16px"
 
-  const contentMaxWidth = settings.contentWidth === "comfortable" ? "760px" : "none"
+  // 大屏版心仅在 iPad 全屏模式生效（分栏模式本身不满宽，不跟随此参数），宽度按视口 70% 自适应
+  const contentMaxWidth =
+    options?.allowContentWidth && settings.contentWidth === "comfortable" ? "70%" : "none"
 
   const paperActive = isPaperThemeDisablingAmbient(settings)
   let paperVars: NovelPaperCssVars | null = null
@@ -340,8 +363,7 @@ export function buildTypographyPayload(
     paragraphGapV,
     emptyLineH,
     emptyLineV,
-    sidePaddingMobile,
-    sidePaddingWide,
+    sidePadding,
     contentMaxWidth,
     textAlign: settings.textAlign,
     indentMode: settings.paragraphIndent,
@@ -361,28 +383,71 @@ export function buildTypographyPayload(
   return payload
 }
 
-/** 竖排纵中横：仅对 HTML 标签之外的纯文本节点包裹 2 位阿拉伯数字与双标点（!? / !! / ??），不触碰标签属性与实体 */
-function applyVerticalTcy(html: string): string {
+/**
+ * 正文排版字符统一归一化（仅作用于纯文本段，不触碰 HTML 标签、实体与 URL）：
+ * - 清理隐藏格式字符（BOM / 零宽空格）与异常段内多空格
+ * - 省略号（... / 。。。 / ・・・ / ⋯ / 孤立或过长 …）统一为标准双三点「……」
+ * - 破折号（-- / ── / ―― / 过长 —）统一为标准双字破折号「——」
+ * - 波浪号（〜 及 CJK 语境下的 ~）统一为标准全角「～」
+ */
+const CJK_CHAR_CLASS = "\\u3000-\\u303F\\u3040-\\u30FF\\u3400-\\u4DBF\\u4E00-\\u9FFF\\uF900-\\uFAFF\\uFF00-\\uFFEF"
+const TILDE_BEFORE_CJK_RE = new RegExp(`([${CJK_CHAR_CLASS}])~+`, "g")
+const TILDE_AFTER_CJK_RE = new RegExp(`~+([${CJK_CHAR_CLASS}])`, "g")
+
+function normalizeTypographySegment(seg: string): string {
+  if (!seg) return seg
+  // 含协议头的裸链接文本不做标点改写
+  if (/https?:\/\/|mailto:|pixiv:\/\//i.test(seg)) {
+    return seg.replace(/[\uFEFF\u200B\r]/g, "")
+  }
+  let out = seg
+    // 清理不可见干扰字符
+    .replace(/[\uFEFF\u200B\r]/g, "")
+    // 段内制表符与不间断/窄空格归一为普通空格，连续半角空格压缩为单空格
+    .replace(/[\u00A0\u2002\u2003\t]+/g, " ")
+    .replace(/ {2,}/g, " ")
+    // 连续 2 个及以上全角空格压缩为单全角空格（避免破坏两端对齐）
+    .replace(/\u3000{2,}/g, "\u3000")
+    // 省略号统一为标准双三点「……」
+    .replace(/\.{3,}|。{3,}|・{3,}|⋯+/g, "……")
+    .replace(/…+/g, "……")
+    // 破折号统一为标准双字破折号「——」（排除英文单词/数字内部单连字符）
+    .replace(/(?:─{2,}|―{2,}|—{2,}|(?<![0-9A-Za-z])-{2,}(?![0-9A-Za-z]))/g, "——")
+    // 波浪号统一为标准全角「～」
+    .replace(/\u301C/g, "～")
+    .replace(TILDE_BEFORE_CJK_RE, "$1～")
+    .replace(TILDE_AFTER_CJK_RE, "～$1")
+  return out
+}
+
+/** 仅对 HTML 标签和实体之外的纯文本段做排版字符统一（竖排同步补齐纵中横） */
+function normalizeRenderedInlineHtml(html: string, isVertical: boolean): string {
   const parts = html.split(/(<[^>]+>|&[a-zA-Z0-9#]+;)/g)
   for (let i = 0; i < parts.length; i += 2) {
     const seg = parts[i]
     if (!seg) continue
-    parts[i] = seg.replace(
-      /(?<![0-9A-Za-z])([0-9]{2}|!\?|\?!|!!|\?\?)(?![0-9A-Za-z])/g,
-      '<span class="tcy">$1</span>'
-    )
+    let normalized = normalizeTypographySegment(seg)
+    if (isVertical) {
+      normalized = normalized.replace(
+        /(?<![0-9A-Za-z])([0-9]{2}|!\?|\?!|!!|\?\?)(?![0-9A-Za-z])/g,
+        '<span class="tcy">$1</span>'
+      )
+    }
+    parts[i] = normalized
   }
   return parts.join("")
 }
 
 const DIALOGUE_OPEN_RE = /^[\u300C\u300E\u201C\u2018\u300A\u3008\uFF08("']/
-const LEADING_INDENT_RE = /^[\u3000\t ]/
+const PARAGRAPH_EDGE_WS_START_RE = /^[\u3000\t \u00A0\u2002\u2003\uFEFF\u200B]+/
+const PARAGRAPH_EDGE_WS_END_RE = /[\u3000\t \u00A0\u2002\u2003\uFEFF\u200B]+$/
 
 /**
  * 统一渲染正文段落块（横排与竖排共用）：
- * - 标记已自带前导空白的段落（data-has-indent="1"）与对话开头段落（data-dialogue="1"），
- *   让首行缩进模式切换 100% 走 CSS 热更新，无需重载文档；
- * - 标记连续空行的第 2 行及以后（empty-line-extra），让空行折叠切换同样零重载生效。
+ * - 统一剥离段首/段尾手打空白，让首行缩进（不缩进 / 一字符 / 两字符 / 四字符）
+ *   完全由阅读器引擎的 CSS 接管，零重载切换且对所有作品稳定生效；
+ * - 对纯文本段做排版字符统一（省略号 / 破折号 / 波浪号 / 杂乱空白）；
+ * - 标记连续空行的第 2 行及以后（empty-line-extra），让空行折叠切换零重载生效。
  */
 export function renderNovelParagraphsHtml(
   text: string,
@@ -394,7 +459,7 @@ export function renderNovelParagraphsHtml(
   let consecutiveEmpty = 0
 
   for (const p of paragraphs) {
-    if (p.replace(/[\s\u3000]/g, "").length === 0) {
+    if (p.replace(/[\s\u3000\uFEFF\u200B]/g, "").length === 0) {
       consecutiveEmpty += 1
       parts.push(
         consecutiveEmpty > 1
@@ -405,18 +470,13 @@ export function renderNovelParagraphsHtml(
     }
 
     consecutiveEmpty = 0
-    const hasIndent = LEADING_INDENT_RE.test(p)
-    const trimmed = p.replace(/^[\s\u3000]+/, "")
-    const isDialogue = DIALOGUE_OPEN_RE.test(trimmed)
+    const cleaned = p
+      .replace(PARAGRAPH_EDGE_WS_START_RE, "")
+      .replace(PARAGRAPH_EDGE_WS_END_RE, "")
+    const isDialogue = DIALOGUE_OPEN_RE.test(cleaned)
 
-    let rendered = inlineRenderer(p)
-    if (isVertical) {
-      rendered = applyVerticalTcy(rendered)
-    }
-
-    const attrs =
-      (hasIndent ? ' data-has-indent="1"' : "") +
-      (isDialogue ? ' data-dialogue="1"' : "")
+    const rendered = normalizeRenderedInlineHtml(inlineRenderer(cleaned), isVertical)
+    const attrs = isDialogue ? ' data-dialogue="1"' : ""
     parts.push(`<p class="paragraph"${attrs}>${rendered}</p>`)
   }
 
@@ -428,10 +488,12 @@ export function renderNovelParagraphsHtml(
  *
  * 快速进出详情页时，旧实例的 stopLoading / dispose 与新实例的 loadHTML 会并发，
  * 两份 MB 级文档同时驻留渲染进程，系统回收进程后正文就是纯白。
- * 这里把所有释放登记到一条链上：新实例的首帧装载等它们全部结束后再开始。
+ * 这里把所有释放登记到一条链上：新实例的首帧装载等它们全部结束后再开始；
+ * 仅在紧接上一次卸载时等待短冷却窗口（180ms）让 WebKit 回收长文内存，首次进入 0 延迟。
  *
  * 只覆盖「换实例」（进出页面）；同一实例内换文档（横竖排 / 换章）不排队。
  */
+const NOVEL_WEBVIEW_RELEASE_COOLDOWN_MS = 180
 let novelWebViewRelease: Promise<void> = Promise.resolve()
 
 /** 登记一次 WebView 释放（stopLoading + dispose），后续装载会等它结束 */
@@ -439,6 +501,22 @@ export function registerNovelWebViewRelease(
   release: () => Promise<void> | void
 ): void {
   novelWebViewRelease = novelWebViewRelease.then(release).catch(() => {})
+}
+
+/** 统一把旧 WebViewController 登记进释放闸门（停载 → 销毁 → 短冷却让 WebKit 回收长文文档） */
+export function disposeNovelWebViewController(ctrl: any): void {
+  if (!ctrl) return
+  registerNovelWebViewRelease(async () => {
+    try {
+      await ctrl?.stopLoading?.()
+    } catch {}
+    try {
+      ctrl?.dispose?.()
+    } catch {}
+    await new Promise<void>((resolve) =>
+      setTimeout(resolve, NOVEL_WEBVIEW_RELEASE_COOLDOWN_MS)
+    )
+  })
 }
 
 /** 等所有已登记的释放结束后再执行（用于新实例的首帧装载） */

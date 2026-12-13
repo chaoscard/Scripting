@@ -266,6 +266,8 @@ export function NovelDetailView(props: { novelID: number }) {
     Device.isiPad &&
     !isSplitViewActive &&
     layout.width >= Device.screen.width - 20
+  // 大屏版心仅在 iPad 非分栏（全屏）模式生效，分栏模式右栏本身占不满全屏
+  const allowContentWidth = Device.isiPad && !isSplitViewActive
 
   // 底部自绘覆盖层（苹果音乐浮动胶囊）的**实测**高度；未出现为 0。
   // 避让值跟随胶囊内容自适应，不写死常量。
@@ -1413,6 +1415,7 @@ export function NovelDetailView(props: { novelID: number }) {
             bottomPadding={bottomReserve}
             verticalBottomPadding={proxy.safeAreaInsets.bottom + bottomOverlayInset}
             showHeader={false}
+            allowContentWidth={allowContentWidth}
             onToggleChrome={() => setChromeVisible((prev) => !prev)}
             onProgressChange={(page, chunkId) => {
               if (page && page !== currentPageRef.current) {
@@ -1440,7 +1443,10 @@ export function NovelDetailView(props: { novelID: number }) {
       <VStack
         sheet={{
           content: (
-            <NovelTypographySheet onClose={() => setShowTypographySheet(false)} />
+            <NovelTypographySheet
+              allowContentWidth={allowContentWidth}
+              onClose={() => setShowTypographySheet(false)}
+            />
           ),
           isPresented: showTypographySheet,
           onChanged: setShowTypographySheet,

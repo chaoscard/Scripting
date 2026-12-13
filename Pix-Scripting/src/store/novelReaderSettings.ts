@@ -13,9 +13,9 @@ export type NovelFontWeight =
 
 export type NovelLineSpacingLevel = "compact" | "normal" | "loose"
 export type NovelLayoutDirection = "horizontal" | "vertical"
-export type NovelParagraphSpacing = "compact" | "normal" | "loose"
-export type NovelLetterSpacing = "tight" | "normal" | "wide"
-export type NovelPageMargin = "narrow" | "normal" | "wide"
+export type NovelParagraphSpacing = "tight" | "compact" | "normal" | "loose" | "wide"
+export type NovelLetterSpacing = "extra_tight" | "tight" | "normal" | "wide" | "extra_wide"
+export type NovelPageMargin = "full" | "narrow" | "normal" | "wide" | "extra_wide"
 export type NovelContentWidth = "comfortable" | "full"
 export type NovelTextAlign = "justify" | "left"
 export type NovelParagraphIndent = "none" | "one" | "two" | "four"
