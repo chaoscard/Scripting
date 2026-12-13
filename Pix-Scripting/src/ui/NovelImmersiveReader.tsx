@@ -32,7 +32,6 @@ import {
   loadNovelReaderSettings,
   onNovelReaderSettingsChanged,
   resolvePaperBackdropHex,
-  resolvePaperThemeColorScheme,
   type NovelReaderSettings,
 } from "../store/novelReaderSettings"
 import { getNovelProgress, recordNovelProgress } from "../store/novelProgress"
@@ -2349,8 +2348,6 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
   const isDark = useEffectiveIsDark()
   const paperDisablesAmbient = isPaperThemeDisablingAmbient(settings)
   const paperBackdropHex = resolvePaperBackdropHex(settings)
-  const paperColorScheme = resolvePaperThemeColorScheme(settings)
-  const effectiveIsDark = paperColorScheme ? paperColorScheme === "dark" : isDark
   const ambientActive =
     !paperDisablesAmbient && ambientEnabled && (!!ambientBackground || !!ambientPalette)
   const ambientBgCss = generateAmbientBackgroundCss(ambientPalette, ambientAlgorithm, isDark)
@@ -2887,8 +2884,8 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
       <ZStack
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
         background={(paperBackdropHex ?? "systemBackground") as Color}
-        preferredColorScheme={effectiveIsDark ? "dark" : "light"}
-        environments={{ colorScheme: effectiveIsDark ? "dark" : "light" }}
+        preferredColorScheme={isDark ? "dark" : "light"}
+        environments={{ colorScheme: isDark ? "dark" : "light" }}
         navigationBarVisibility="hidden"
         statusBarHidden={!controlsVisible}
         toolbarVisibility={{

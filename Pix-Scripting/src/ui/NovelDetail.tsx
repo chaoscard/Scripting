@@ -109,7 +109,6 @@ import {
   loadNovelReaderSettings,
   onNovelReaderSettingsChanged,
   resolvePaperBackdropHex,
-  resolvePaperThemeColorScheme,
   type NovelReaderSettings,
 } from "../store/novelReaderSettings"
 import { cleanHtmlCaption } from "../api/aiService"
@@ -200,7 +199,6 @@ export function NovelDetailView(props: { novelID: number }) {
   }, [])
   const paperDisablesAmbient = isPaperThemeDisablingAmbient(readerSettings)
   const paperBackdropHex = resolvePaperBackdropHex(readerSettings)
-  const paperColorScheme = resolvePaperThemeColorScheme(readerSettings)
   const [showImmersiveReader, setShowImmersiveReader] = useState(false)
   const [aiMode, setAIMode] = useState<NovelAIMode>("caption")
   const [markerPage, setMarkerPage] = useNovelMarker(novelID, null)
@@ -331,114 +329,143 @@ export function NovelDetailView(props: { novelID: number }) {
     setLoading(true)
     setReaderReady(false)
     setError(null)
-    try {
-      const [detail, viewer] = await Promise.all([
-        session.call((token) => novelDetail(novelID, token)),
-        session.call((token) => novelViewerData(novelID, token)),
-      ])
-      if (!g.isCurrent()) return
-      if (detail) {
-        cacheNovel(detail)
-      }
-      if (detail.user?.id) {
-        recordUserFollowed(detail.user.id, detail.user.is_followed ?? false)
-      }
-      const settings = loadSettings()
-      const isExempt =
-        settings.exemptFilterForPersonal &&
-        (detail.user?.is_followed === true ||
-          (detail.user?.id != null && isUserFollowed(detail.user.id) === true) ||
-          detail.is_bookmarked === true ||
-          getCachedNovelBookmark(detail.id) === true ||
-          followed ||
-          bookmarked)
-      const blockReason = getNovelContentBlockReason(detail, settings, undefined, {
-        exemptRestrictions: isExempt,
-      })
-      if (blockReason !== null) {
-        setNovel(null)
-        setText("")
-        setError(
-          blockReason === "blocklist"
-            ? BLOCKED_BY_BLOCKLIST_MESSAGE
-            : BLOCKED_BY_RESTRICTION_MESSAGE
-        )
-        return
-      }
+    setTextError(null)
 
-      setNovel(detail)
-      setBookmarked(detail.is_bookmarked)
-      const effectiveFollow = detail.user?.id
-        ? getEffectiveFollowState(detail.user.id, detail.user.is_followed ?? false)
-        : { followed: detail.user?.is_followed ?? false, restrict: null }
-      setFollowed(effectiveFollow.followed)
-      if (effectiveFollow.restrict) {
-        setFollowRestrict(effectiveFollow.restrict)
-      } else if (!effectiveFollow.followed) {
-        setFollowRestrict(null)
-      }
-      if (effectiveFollow.followed && detail.user?.id) {
+    let blocked = false
+
+    // 1. 元数据通道（对齐图片详情页 useIllustDetailState）：
+    //    独立先行拉取 novelDetail，一回来立即就位导航栏（收藏 / 关注 / 更多 / 头像），不被正文下载阻塞。
+    const detailTask = session
+      .call((token) => novelDetail(novelID, token))
+      .then((detail) => {
+        if (!g.isCurrent()) return
+        if (detail) {
+          cacheNovel(detail)
+        }
+        if (detail.user?.id) {
+          recordUserFollowed(detail.user.id, detail.user.is_followed ?? false)
+        }
+        const settings = loadSettings()
+        const isExempt =
+          settings.exemptFilterForPersonal &&
+          (detail.user?.is_followed === true ||
+            (detail.user?.id != null && isUserFollowed(detail.user.id) === true) ||
+            detail.is_bookmarked === true ||
+            getCachedNovelBookmark(detail.id) === true ||
+            followed ||
+            bookmarked)
+        const blockReason = getNovelContentBlockReason(detail, settings, undefined, {
+          exemptRestrictions: isExempt,
+        })
+        if (blockReason !== null) {
+          blocked = true
+          setNovel(null)
+          setText("")
+          setTextEmbeddedImages(undefined)
+          setError(
+            blockReason === "blocklist"
+              ? BLOCKED_BY_BLOCKLIST_MESSAGE
+              : BLOCKED_BY_RESTRICTION_MESSAGE
+          )
+          setLoading(false)
+          setReaderReady(true)
+          return
+        }
+
+        setNovel(detail)
+        setBookmarked(detail.is_bookmarked)
+        const effectiveFollow = detail.user?.id
+          ? getEffectiveFollowState(detail.user.id, detail.user.is_followed ?? false)
+          : { followed: detail.user?.is_followed ?? false, restrict: null }
+        setFollowed(effectiveFollow.followed)
+        if (effectiveFollow.restrict) {
+          setFollowRestrict(effectiveFollow.restrict)
+        } else if (!effectiveFollow.followed) {
+          setFollowRestrict(null)
+        }
+        if (detail.user?.id && (effectiveFollow.followed || detail.user.is_followed == null)) {
+          session
+            .call((token) => followDetail(detail.user.id, token))
+            .then((d) => {
+              if (g.isCurrent()) {
+                setFollowed(d.is_followed)
+                setFollowRestrict(d.is_followed ? (d.restrict ?? "public") : null)
+              }
+            })
+            .catch(() => {})
+        }
         session
-          .call((token) => followDetail(detail.user.id, token))
+          .call((token) => novelBookmarkDetail(novelID, token))
           .then((d) => {
-            if (g.isCurrent()) {
-              setFollowed(d.is_followed)
-              setFollowRestrict(d.is_followed ? (d.restrict ?? "public") : null)
-            }
+            if (g.isCurrent()) setBookmarked(d.is_bookmarked)
           })
           .catch(() => {})
-      }
-      if (detail.series?.id) {
-        recordWorkSeriesAssociation(
-          detail.id,
-          "novel",
-          detail.series.id,
-          detail.series.title,
-          detail.episode_number
-        )
-      }
-      const detailMarker = (detail as any)?.novel_marker?.page ?? (detail as any)?.marker?.page ?? null
-      const existingCached = getCachedNovelMarker(detail.id)
-      const savedProgress = getNovelProgress(detail.id)
-      let targetMarker = existingCached
-      if (detailMarker !== null && detailMarker > 0) {
-        if (existingCached == null || existingCached <= 1 || detailMarker > 1) {
-          targetMarker = detailMarker
-          setMarkerPage(detailMarker)
-          recordNovelMarker(detail.id, detailMarker)
+        if (detail.series?.id) {
+          recordWorkSeriesAssociation(
+            detail.id,
+            "novel",
+            detail.series.id,
+            detail.series.title,
+            detail.episode_number
+          )
         }
-      }
-      if (savedProgress?.page && savedProgress.page > 0) {
-        setCurrentPage(savedProgress.page)
-        if (savedProgress.chunkId) {
-          lastRecordedChunkRef.current = savedProgress.chunkId
+        const detailMarker = (detail as any)?.novel_marker?.page ?? (detail as any)?.marker?.page ?? null
+        const existingCached = getCachedNovelMarker(detail.id)
+        const savedProgress = getNovelProgress(detail.id)
+        let targetMarker = existingCached
+        if (detailMarker !== null && detailMarker > 0) {
+          if (existingCached == null || existingCached <= 1 || detailMarker > 1) {
+            targetMarker = detailMarker
+            setMarkerPage(detailMarker)
+            recordNovelMarker(detail.id, detailMarker)
+          }
         }
-      } else if (targetMarker && targetMarker > 1) {
-        setCurrentPage(targetMarker)
-      }
-      if (recordedIDRef.current !== detail.id) {
-        recordedIDRef.current = detail.id
-        recordNovelHistory(historyNovelFromDetail(detail))
-      }
-      const resolvedEmbeddedImages =
-        viewer.textEmbeddedImages ??
-        (detail as any)?.textEmbeddedImages ??
-        (detail as any)?.text_embedded_images ??
-        undefined
-      setText(viewer.text)
-      setTextEmbeddedImages(resolvedEmbeddedImages)
-      setTextError(null)
-      if (!viewer.text) {
+        if (savedProgress?.page && savedProgress.page > 0) {
+          setCurrentPage(savedProgress.page)
+          if (savedProgress.chunkId) {
+            lastRecordedChunkRef.current = savedProgress.chunkId
+          }
+        } else if (targetMarker && targetMarker > 1) {
+          setCurrentPage(targetMarker)
+        }
+        if (recordedIDRef.current !== detail.id) {
+          recordedIDRef.current = detail.id
+          recordNovelHistory(historyNovelFromDetail(detail))
+        }
+      })
+      .catch((err: any) => {
+        if (g.isCurrent() && !novelRef.current) {
+          setError(err?.message ?? "加载失败")
+        }
+      })
+
+    // 2. 正文通道：与元数据并行拉取，就绪后直接交给正文引擎
+    const viewerTask = session
+      .call((token) => novelViewerData(novelID, token))
+      .then((viewer) => {
+        if (!g.isCurrent() || blocked) return
+        const resolvedEmbeddedImages =
+          viewer.textEmbeddedImages ??
+          (novelRef.current as any)?.textEmbeddedImages ??
+          (novelRef.current as any)?.text_embedded_images ??
+          undefined
+        setText(viewer.text)
+        setTextEmbeddedImages(resolvedEmbeddedImages)
+        setTextError(null)
+        if (!viewer.text) {
+          setReaderReady(true)
+        }
+      })
+      .catch((err: any) => {
+        if (!g.isCurrent() || blocked) return
+        setTextError(err?.message ?? "正文加载失败")
         setReaderReady(true)
-      }
-    } catch (err: any) {
-      if (g.isCurrent()) {
-        setError(err?.message ?? "加载失败")
-        setReaderReady(true)
-      }
-    } finally {
-      if (g.isCurrent()) setLoading(false)
-    }
+      })
+      .finally(() => {
+        if (g.isCurrent()) setLoading(false)
+      })
+
+    await Promise.all([detailTask, viewerTask])
   }
 
   useEffect(() => {
@@ -797,8 +824,8 @@ export function NovelDetailView(props: { novelID: number }) {
   if (!novel) {
     return (
       <ZStack
-        preferredColorScheme={paperColorScheme ?? undefined}
-        environments={paperColorScheme ? { colorScheme: paperColorScheme } : undefined}
+        toolbarBackground={PAGE_TOOLBAR_BACKGROUND}
+        toolbarBackgroundVisibility={PAGE_TOOLBAR_BACKGROUND_VISIBILITY}
       >
         {paperDisablesAmbient ? (
           <Rectangle fill={(paperBackdropHex ?? "systemBackground") as Color} ignoresSafeArea={true} />
@@ -1105,8 +1132,6 @@ export function NovelDetailView(props: { novelID: number }) {
     <ZStack
       alignment="bottom"
       background={(paperBackdropHex ?? "systemBackground") as Color}
-      preferredColorScheme={paperColorScheme ?? undefined}
-      environments={paperColorScheme ? { colorScheme: paperColorScheme } : undefined}
       toolbarBackground={PAGE_TOOLBAR_BACKGROUND}
       toolbarBackgroundVisibility={PAGE_TOOLBAR_BACKGROUND_VISIBILITY}
     >
@@ -1123,6 +1148,8 @@ export function NovelDetailView(props: { novelID: number }) {
         ignoresSafeArea={true}
         navigationTitle={isDetailPane ? current.title : ""}
         navigationBarTitleDisplayMode="inline"
+        toolbarBackground={PAGE_TOOLBAR_BACKGROUND}
+        toolbarBackgroundVisibility={PAGE_TOOLBAR_BACKGROUND_VISIBILITY}
             onAppear={() => {
               const saved = getNovelProgress(novelID)
               if (saved?.page && saved.page !== currentPageRef.current) {
@@ -1342,7 +1369,7 @@ export function NovelDetailView(props: { novelID: number }) {
           ...(isFullScreenPad && !isAppleMusic && !hasFreedSlot
             ? []
             : [
-                <AppNavigationLink value={`user:${current.user.id}`}>
+                <AppNavigationLink value={`user:${current.user?.id ?? 0}`}>
                   <ZStack
                     matchedTransitionSource={
                       current.user?.id && getActiveZoomNamespace()
@@ -1351,7 +1378,7 @@ export function NovelDetailView(props: { novelID: number }) {
                     }
                   >
                     <AvatarImage
-                      url={current.user.profile_image_urls?.medium ?? null}
+                      url={current.user?.profile_image_urls?.medium ?? null}
                       size={28}
                     />
                   </ZStack>
