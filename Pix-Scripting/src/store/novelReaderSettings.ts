@@ -1,5 +1,6 @@
 import { migrateLocalToCloudIfNeeded, pixivNovelReaderDirectory } from "./dataDirectory"
 import { recoverFile, writeTextSafely } from "./safeFile"
+import { WEREAD_PAPER_YELLOW_DATA_URL } from "../assets/wereadPaperYellow"
 
 export type NovelFontId = "system" | "custom"
 
@@ -26,6 +27,7 @@ export type NovelPaperThemeId =
   | "default"
   | "warm_paper"
   | "parchment"
+  | "weread_paper"
   | "sage_mist"
   | "charcoal"
   | "oled_black"
@@ -97,6 +99,8 @@ export interface NovelPaperThemeSpec {
   cardBg: string
   cardBorder: string
   colorScheme: "light" | "dark" | null
+  builtinBgKey?: string
+  builtinBgDataUrl?: string
 }
 
 export const NOVEL_PAPER_THEMES: NovelPaperThemeSpec[] = [
@@ -143,6 +147,22 @@ export const NOVEL_PAPER_THEMES: NovelPaperThemeSpec[] = [
     colorScheme: "light",
   },
   {
+    id: "weread_paper",
+    name: "绿泡读书",
+    swatchBg: "#F9E8CC",
+    swatchText: "#3D3427",
+    bg: "#F9E8CC",
+    text: "#3D3427",
+    secondary: "#806E55",
+    divider: "rgba(96, 74, 44, 0.16)",
+    accent: "#8E5528",
+    cardBg: "rgba(252, 243, 224, 0.84)",
+    cardBorder: "rgba(96, 74, 44, 0.12)",
+    colorScheme: "light",
+    builtinBgKey: "builtin:weread_paper_yellow",
+    builtinBgDataUrl: WEREAD_PAPER_YELLOW_DATA_URL,
+  },
+  {
     id: "sage_mist",
     name: "柔雾青绿",
     swatchBg: "#E6EFE6",
@@ -159,14 +179,14 @@ export const NOVEL_PAPER_THEMES: NovelPaperThemeSpec[] = [
   {
     id: "charcoal",
     name: "炭灰夜读",
-    swatchBg: "#1E1F22",
+    swatchBg: "#16161D",
     swatchText: "#D8DADF",
-    bg: "#1E1F22",
+    bg: "#16161D",
     text: "#D8DADF",
     secondary: "#8E939E",
     divider: "rgba(255, 255, 255, 0.12)",
     accent: "#64A8FF",
-    cardBg: "rgba(44, 46, 52, 0.82)",
+    cardBg: "rgba(34, 34, 44, 0.84)",
     cardBorder: "rgba(255, 255, 255, 0.10)",
     colorScheme: "dark",
   },

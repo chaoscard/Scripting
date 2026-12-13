@@ -60,7 +60,6 @@ import {
 import {
   flushNovelProgress,
   getNovelProgress,
-  recordNovelProgress,
 } from "../store/novelProgress"
 import { getSeriesByWorkID, recordWorkSeriesAssociation } from "../store/seriesCache"
 import {
@@ -94,7 +93,6 @@ import {
 } from "./components"
 import { formatPixivRubyText } from "./NovelReader"
 import type { NovelChapterEntry } from "./NovelReader"
-import { NovelImmersiveReaderView } from "./NovelImmersiveReader"
 import { NovelReaderEngine } from "./NovelReaderEngine"
 import { NovelInfoSheet } from "./NovelInfoSheet"
 import {
@@ -199,7 +197,6 @@ export function NovelDetailView(props: { novelID: number }) {
   }, [])
   const paperDisablesAmbient = isPaperThemeDisablingAmbient(readerSettings)
   const paperBackdropHex = resolvePaperBackdropHex(readerSettings)
-  const [showImmersiveReader, setShowImmersiveReader] = useState(false)
   const [aiMode, setAIMode] = useState<NovelAIMode>("caption")
   const [markerPage, setMarkerPage] = useNovelMarker(novelID, null)
   const [currentPage, setCurrentPage] = useState<number>(
@@ -244,10 +241,6 @@ export function NovelDetailView(props: { novelID: number }) {
   )
   const [quickActionPos, setQuickActionPos] = useState(
     () => loadSettings().quickActionButtonPosition
-  )
-  // 沉浸阅读入口开关（仅在「调试高级」里暴露，默认关）
-  const [immersiveReaderEnabled, setImmersiveReaderEnabled] = useState(
-    () => loadSettings().novelImmersiveReaderEnabled
   )
   const [pageLayout, setPageLayout] = useState(() => loadSettings().pageLayout)
   // 作品流底垫高度（设置项「作品流底垫高度」）：横排文末在避让区之上再留它的一半。
@@ -518,7 +511,6 @@ export function NovelDetailView(props: { novelID: number }) {
       setQuickActionEnabled(settings.quickActionButtonEnabled)
       setQuickActionType(settings.quickActionButtonAction)
       setQuickActionPos(settings.quickActionButtonPosition)
-      setImmersiveReaderEnabled(settings.novelImmersiveReaderEnabled)
       setPageLayout(settings.pageLayout)
       setFeedBottomInset(settings.feedBottomInset)
       const current = novelRef.current
@@ -664,22 +656,6 @@ export function NovelDetailView(props: { novelID: number }) {
       setFollowLoading(false)
     }
   }
-
-  // 翻页器已移除：这里只剩 [jump:N] 与沉浸阅读跳页两个调用方，
-  // 行为从「切页 + 回到顶部」改成「滚到正文里的第 N 页分隔条」。
-  const handlePageChange = useCallback(
-    (newPage: number) => {
-      if (newPage < 1) return
-      const clamped = totalPages > 1 ? Math.min(newPage, totalPages) : newPage
-      setCurrentPage(clamped)
-      const target = totalPages > 1 ? `page-${clamped}` : "novel-top-anchor"
-      // 这里只落页码：旧 chunk 属于上一页，沿用会让恢复跳到错位置。
-      // 跳转落位后 WebView 会把该页实际块（chunk-N）补上报。
-      recordNovelProgress(novelID, clamped, undefined, true)
-      setJumpTarget({ id: target, nonce: Date.now() })
-    },
-    [novelID, totalPages]
-  )
 
   // 目录跳转：整篇渲染后章节节点一定存在，直接滚到对应节点
   const handleTOCJump = useCallback((chunkId: string) => {
@@ -1255,16 +1231,6 @@ export function NovelDetailView(props: { novelID: number }) {
                           : []),
                       ]),
                   <Menu label={<Image systemName="ellipsis.circle" />}>
-                    {/* 沉浸阅读入口：「调试高级」开关打开 或 iPad 分栏兜底时出现在「更多」菜单 */}
-                    {immersiveReaderEnabled || isSplitViewActive ? (
-                      <Button
-                        title="沉浸阅读"
-                        systemImage="arrow.up.left.and.arrow.down.right"
-                        disabled={!text}
-                        action={() => setShowImmersiveReader(true)}
-                      />
-                    ) : null}
-                    {immersiveReaderEnabled || isSplitViewActive ? <Divider /> : null}
                     {!isAppleMusic && isFullScreenPad && !hasFreedSlot ? (
                       <Button
                         title="主页"
@@ -1550,55 +1516,6 @@ export function NovelDetailView(props: { novelID: number }) {
           ),
           isPresented: showInfoCard,
           onChanged: setShowInfoCard,
-        }}
-      />
-      <VStack
-        fullScreenCover={{
-          content: (
-            <NovelImmersiveReaderView
-              novelId={current.id}
-              title={current.title}
-              coverUrl={coverUrl}
-              text={text ?? ""}
-              textEmbeddedImages={textEmbeddedImages}
-              markerPage={markerPage}
-              currentPage={currentPage}
-              initialChunkId={getNovelProgress(novelID)?.chunkId ?? undefined}
-              seriesID={resolvedSeriesID}
-              seriesTitle={resolvedSeriesTitle}
-              seriesPrev={current.series_prev}
-              seriesNext={current.series_next}
-              episodeNumber={resolvedEpisodeNumber}
-              onClose={(lastChunkId, page, finalNovelId) => {
-                setShowImmersiveReader(false)
-                if (finalNovelId && finalNovelId !== current.id) {
-                  requestPixivRoute(`novel:${finalNovelId}`)
-                  return
-                }
-                if (page && page !== currentPageRef.current) {
-                  setCurrentPage(page)
-                }
-                lastRecordedChunkRef.current = lastChunkId ?? null
-                if (lastChunkId) {
-                  // 回到详情页后把正文引擎滚回退出时的分块（引擎内部 scrollIntoView）
-                  setJumpTarget({ id: lastChunkId, nonce: Date.now() })
-                }
-              }}
-              onToggleMarker={handleToggleMarker}
-              onJumpToPage={handlePageChange}
-              onNavigateNovel={(nextId) => {
-                setShowImmersiveReader(false)
-                requestPixivRoute(`novel:${nextId}`)
-              }}
-              onNavigateSeries={(seriesId) => {
-                setShowImmersiveReader(false)
-                requestPixivRoute(`novelSeries:${seriesId}`)
-              }}
-            />
-          ),
-          isPresented:
-            (immersiveReaderEnabled || isSplitViewActive) && showImmersiveReader && Boolean(text),
-          onChanged: setShowImmersiveReader,
         }}
       />
       </ZStack>

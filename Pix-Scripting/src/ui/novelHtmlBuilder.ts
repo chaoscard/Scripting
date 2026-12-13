@@ -1,105 +1,17 @@
-import {
-  Button,
-  type Color,
-  Device,
-  HStack,
-  Image,
-  Menu,
-  NavigationStack,
-  ProgressView,
-  Rectangle,
-  Spacer,
-  Text,
-  useCallback,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type VirtualNode,
-  VStack,
-  WebView,
-  ZStack,
-} from "scripting"
-import { appGlass, appInteractiveGlass, appCustomTint, appCustomTintHex } from "./components/glass"
-import { WEB_GLASS_SHADOW, shadowFloat } from "./components/shadow"
-import { PrivacyShield } from "./components/PrivacyShield"
-import { DynamicIslandBrandCapsule } from "./components/DynamicIslandBrandCapsule"
-import { useLayoutMetrics, useEffectiveIsDark } from "./Hooks"
-import { presentExternalURL, routeForDescriptionLink } from "./components"
-import { requestPixivRoute } from "../store/routeNavigation"
-import {
-  isPaperThemeDisablingAmbient,
-  loadNovelReaderSettings,
-  onNovelReaderSettingsChanged,
-  resolvePaperBackdropHex,
-  type NovelReaderSettings,
-} from "../store/novelReaderSettings"
-import { getNovelProgress, recordNovelProgress } from "../store/novelProgress"
-import { NovelTypographySheet } from "./NovelTypographySheet"
-import type { PixivNovel, PixivNovelDetail, TextEmbeddedImage } from "../types"
+import type { Color } from "scripting"
+import { WEB_GLASS_SHADOW } from "./components/shadow"
+import type { NovelReaderSettings } from "../store/novelReaderSettings"
 import {
   escapeHtml,
-  formatPixivRubyText,
   formatPixivRubyToHtml,
-  getNovelChapters,
-  groupChunksByPage,
-  parseNovelToChunks,
   type NovelChunkItem,
 } from "./NovelReader"
-import { imageUrlOf, loadImage, novelThumbUrlOf } from "../image/imageLoader"
-import { useNovelExperimentalAmbientPalette, generateAmbientBackgroundCss } from "./ambient"
-import { session } from "../api/session"
-import { illustrationDetail, novelDetail, novelViewerData } from "../api/pixiv"
-import { getCachedNovel, cacheNovel } from "../store/novelCache"
-import { recordNovelHistory } from "../store/history"
-import { useSeriesEpisodeNav, type SeriesEpisodeNavState } from "./SeriesEpisodePager"
-import { triggerHaptic } from "../platform/haptics"
+import type { SeriesEpisodeNavState } from "./SeriesEpisodePager"
 import {
   buildTypographyPayload,
-  disposeNovelWebViewController,
-  getLocalImageDataUrl,
   renderNovelParagraphsHtml,
-  resolveUploadedImageUrl,
-  runAfterNovelWebViewRelease,
   type NovelTypographyPayload,
 } from "./novelReaderShared"
-
-function isVirtualNode(v: unknown): v is VirtualNode {
-  return !!v && typeof v === "object" && ("render" in v || "isInternal" in v || "props" in v)
-}
-
-function extractNovelCoverUrl(novel: PixivNovelDetail | PixivNovel | null | undefined): string | null {
-  if (!novel) return null
-  return (
-    novel.image_urls?.large ||
-    novel.image_urls?.medium ||
-    (novel as any)?.series?.cover_image_urls?.medium ||
-    novelThumbUrlOf(novel as any) ||
-    null
-  )
-}
-
-export interface NovelImmersiveReaderViewProps {
-  novelId: number
-  title: string
-  text: string
-  coverUrl?: string | null
-  textEmbeddedImages?: Record<string, TextEmbeddedImage>
-  markerPage?: number | null
-  currentPage?: number
-  initialChunkId?: string | null
-  seriesID?: number | null
-  seriesTitle?: string | null
-  seriesPrev?: { id: number; title?: string } | null
-  seriesNext?: { id: number; title?: string } | null
-  episodeNumber?: number | null
-  onClose: (lastChunkId: string | null, page: number, finalNovelId: number) => void
-  onToggleMarker?: () => Promise<void> | void
-  onJumpToPage?: (page: number) => void
-  onNavigateNovel?: (novelId: number) => void
-  onNavigateSeries?: (seriesId: number) => void
-}
-
 /** 系统符号 → PNG data URL 缓存；键里带色调，避免自定义色调切换后拿到旧图 */
 const symbolDataUrlCache = new Map<string, string>()
 
@@ -165,6 +77,7 @@ const THEME_CSS_VARS = `
     --secondary-text-color: #8E8E93;
     --divider-color: rgba(128, 128, 128, 0.18);
     --accent-color: #007AFF;
+    --chapter-accent-color: #007AFF;
     --card-bg: rgba(255, 255, 255, 0.72);
     --card-border: rgba(0, 0, 0, 0.04);
     --glass-shadow: ${WEB_GLASS_SHADOW.light};
@@ -176,6 +89,7 @@ const THEME_CSS_VARS = `
       --secondary-text-color: #98989D;
       --divider-color: rgba(255, 255, 255, 0.15);
       --accent-color: #0A84FF;
+      --chapter-accent-color: #0A84FF;
       --card-bg: rgba(36, 36, 38, 0.72);
       --card-border: rgba(255, 255, 255, 0.12);
       --glass-shadow: ${WEB_GLASS_SHADOW.dark};
@@ -283,7 +197,7 @@ function buildSharedAmbientAndTypographyJs(
         layer.style.opacity = "0";
         var hasCustomImg = false;
         var paperLayer = document.getElementById("paper-bg-layer");
-        if (paperLayer && paperLayer.style.opacity === "1") hasCustomImg = true;
+        if (paperLayer && (paperLayer.dataset.active === "1" || paperLayer.style.opacity === "1")) hasCustomImg = true;
         var bgTarget = hasCustomImg ? "transparent" : "var(--bg-color)";
         document.documentElement.style.setProperty("background-color", bgTarget, "important");
         document.body.style.setProperty("background-color", bgTarget, "important");
@@ -350,18 +264,23 @@ function buildSharedAmbientAndTypographyJs(
         if (config.customBgActive) {
           if (typeof config.customBgDataUrl === "string" && config.customBgDataUrl.length > 0) {
             paperLayer.style.backgroundImage = 'url("' + config.customBgDataUrl + '")';
+            paperLayer.dataset.hasImage = "1";
             window.__appliedCustomBgKey = config.customBgKey || "";
           } else if (config.customBgDataUrl === null) {
             paperLayer.style.backgroundImage = "none";
+            paperLayer.dataset.hasImage = "0";
             window.__appliedCustomBgKey = "";
           }
-          var hasImg = paperLayer.style.backgroundImage && paperLayer.style.backgroundImage !== "none";
+          var hasImg =
+            paperLayer.dataset.hasImage === "1" ||
+            (paperLayer.style.backgroundImage && paperLayer.style.backgroundImage !== "none");
           paperLayer.style.backgroundSize = config.customBgFit === "repeat" ? "auto" : "cover";
           paperLayer.style.backgroundRepeat = config.customBgFit === "repeat" ? "repeat" : "no-repeat";
           var blurVal = (config.customBgBlurPx && config.customBgBlurPx > 0) ? ("blur(" + config.customBgBlurPx + "px)") : "none";
           paperLayer.style.filter = blurVal;
           paperLayer.style.webkitFilter = blurVal;
           paperLayer.style.opacity = hasImg ? "1" : "0";
+          paperLayer.dataset.active = hasImg ? "1" : "0";
           paperOverlay.style.background = hasImg ? (config.customBgOverlayCss || "transparent") : "transparent";
           paperOverlay.style.opacity = hasImg ? "1" : "0";
           if (hasImg) {
@@ -373,6 +292,7 @@ function buildSharedAmbientAndTypographyJs(
           }
         } else {
           paperLayer.style.opacity = "0";
+          paperLayer.dataset.active = "0";
           paperOverlay.style.opacity = "0";
           if (config.paperActive) {
             document.documentElement.style.setProperty("background-color", "var(--bg-color)", "important");
@@ -450,6 +370,7 @@ export function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string 
   const hasCustomBgImage = tp.customBgActive && Boolean(tp.customBgDataUrl)
   const ambientBgCss = propBgCss || "transparent"
   const seriesNavTintCss = seriesNavTint || "var(--accent-color)"
+  const chapterAccentCss = seriesNavTint || "var(--chapter-accent-color)"
   const seriesNavIconTint = seriesNavTint || "systemBlue"
   /** 跳转按钮的图标：SF Symbol 转 PNG（HTML 里不能用 emoji，也没有 img 之外的矢量途径） */
   const jumpIconUrl = getSymbolDataUrl("doc.text", seriesNavIconTint)
@@ -652,11 +573,6 @@ ${buildPaperBgLayerCss(tp)}
     padding-bottom: 18px;
   }
 
-  .text-chunk-block {
-    content-visibility: auto;
-    contain-intrinsic-size: auto 600px;
-  }
-
   .paragraph {
     margin: 0 0 var(--novel-paragraph-gap-h, 1.15em) 0;
     word-wrap: break-word;
@@ -684,15 +600,15 @@ ${buildPaperBgLayerCss(tp)}
   .chapter-block {
     margin: 40px 0 24px 0;
     padding: 12px 16px;
-    border-left: 4px solid var(--accent-color);
-    background: color-mix(in srgb, var(--accent-color) 6%, transparent);
+    border-left: 4px solid ${chapterAccentCss};
+    background: color-mix(in srgb, ${chapterAccentCss} 6%, transparent);
     border-radius: 0 8px 8px 0;
   }
   .chapter-tag {
     font-size: 0.72em;
     font-weight: 700;
     letter-spacing: 0.08em;
-    color: var(--accent-color);
+    color: ${chapterAccentCss};
     margin-bottom: 4px;
   }
   .chapter-title {
@@ -955,7 +871,7 @@ ${extraCss ?? ""}
 </head>
 <body${buildBodyDataAttrs(tp)}>
   <div id="ambient-bg-layer" class="ambient-bg-layer"></div>
-  <div id="paper-bg-layer" class="paper-bg-layer"></div>
+  <div id="paper-bg-layer" class="paper-bg-layer" data-active="${hasCustomBgImage ? "1" : "0"}" data-has-image="${hasCustomBgImage ? "1" : "0"}"></div>
   <div id="paper-bg-overlay" class="paper-bg-overlay"></div>
   <div class="immersive-content-wrapper"${contentPaddingStyle(topPadding, bottomPadding)}>
     <div id="novel-top-anchor" class="novel-chunk" data-page="1" data-chunk-id="novel-top-anchor"></div>
@@ -1188,13 +1104,18 @@ ${buildSharedAmbientAndTypographyJs(false, hasCustomBgImage ? tp.customBgKey : "
     }
     window.__novelAlign = alignToAnchor;
 
+    function getTopOffset() {
+      var wrap = document.querySelector(".immersive-content-wrapper");
+      return wrap ? (parseFloat(window.getComputedStyle(wrap).paddingTop) || 0) : 0;
+    }
+
     // 显式跳转 = 改写锚点 + 落位 + 落位成功后把真实块立刻落账。
     // 少了最后一步，「跳页」之后进度会退化成只有 page（没有 chunk）；
     // 但落位没成功时不能落账 —— 那会把被 clamp 到的文末写成用户位置。
     window.__novelJump = function(targetId) {
       if (!targetId || !document.getElementById(targetId)) return false;
       anchorId = targetId;
-      anchorOffset = 0;   // 跳转 = 把目标块顶边放到视口顶
+      anchorOffset = getTopOffset();   // 跳转 = 锚定导航栏下方
       commitOnAlign = true;
       alignToAnchor();
       return true;
@@ -1317,10 +1238,11 @@ ${buildSharedAmbientAndTypographyJs(false, hasCustomBgImage ? tp.customBgKey : "
     function chunkAtViewportStart() {
       var nodes = document.querySelectorAll('[data-chunk-id^="chunk-"]');
       if (nodes.length === 0) return null;
+      var top = getTopOffset() + 2;
       // 视口已在文首
-      if (nodes[0].getBoundingClientRect().top >= 2) return null;
+      if (nodes[0].getBoundingClientRect().top >= top) return null;
       for (var i = 0; i < nodes.length; i++) {
-        if (nodes[i].getBoundingClientRect().bottom > 2) return nodes[i];
+        if (nodes[i].getBoundingClientRect().bottom > top) return nodes[i];
       }
       // 回弹越过文末：按最后一块算
       return nodes[nodes.length - 1];
@@ -1412,6 +1334,7 @@ export function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
   const hasCustomBgImage = tp.customBgActive && Boolean(tp.customBgDataUrl)
   const ambientBgCss = propBgCss || "transparent"
   const seriesNavTintCss = seriesNavTint || "var(--accent-color)"
+  const chapterAccentCss = seriesNavTint || "var(--chapter-accent-color)"
   const seriesNavIconTint = seriesNavTint || "systemBlue"
   /** 跳转按钮的图标：SF Symbol 转 PNG（HTML 里不能用 emoji，也没有 img 之外的矢量途径） */
   const jumpIconUrl = getSymbolDataUrl("doc.text", seriesNavIconTint)
@@ -1663,7 +1586,7 @@ ${buildPaperBgLayerCss(tp)}
 
   .chapter-block {
     margin: 0 32px;
-    border-left: 3px solid var(--accent-color);
+    border-left: 3px solid ${chapterAccentCss};
     padding-left: 12px;
     display: inline-block;
     height: 100%;
@@ -1672,7 +1595,7 @@ ${buildPaperBgLayerCss(tp)}
   .chapter-tag {
     font-size: 0.7em;
     font-weight: bold;
-    color: var(--accent-color);
+    color: ${chapterAccentCss};
     margin-bottom: 6px;
     letter-spacing: 0.08em;
   }
@@ -1977,7 +1900,7 @@ ${extraCss ?? ""}
 </head>
 <body${buildBodyDataAttrs(tp)}>
   <div id="ambient-bg-layer" class="ambient-bg-layer"></div>
-  <div id="paper-bg-layer" class="paper-bg-layer"></div>
+  <div id="paper-bg-layer" class="paper-bg-layer" data-active="${hasCustomBgImage ? "1" : "0"}" data-has-image="${hasCustomBgImage ? "1" : "0"}"></div>
   <div id="paper-bg-overlay" class="paper-bg-overlay"></div>
   <div class="vertical-container">
     <div id="novel-top-anchor" class="novel-chunk" data-page="1" data-chunk-id="novel-top-anchor" style="width: 1px; height: 100%; display: inline-block; visibility: hidden;"></div>
@@ -2312,776 +2235,4 @@ export function buildImmersiveHtml(options: BuildHtmlOptions): string {
     return buildVerticalImmersiveHtml(options)
   }
   return buildHorizontalImmersiveHtml(options)
-}
-
-export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
-  const {
-    novelId,
-    title,
-    text,
-    coverUrl,
-    textEmbeddedImages,
-    markerPage,
-    currentPage: propCurrentPage = 1,
-    initialChunkId,
-    seriesID,
-    seriesTitle,
-    seriesPrev,
-    seriesNext,
-    episodeNumber,
-    onClose,
-    onToggleMarker,
-    onJumpToPage,
-    onNavigateNovel,
-    onNavigateSeries,
-  } = props
-
-  // 自治章节状态机：允许在沉浸全屏阅读器内部直接换章连续阅读，绝不退出全屏
-  const [activeNovelId, setActiveNovelId] = useState(novelId)
-  const [activeTitle, setActiveTitle] = useState(title)
-  const [activeText, setActiveText] = useState(text)
-  const [activeCoverUrl, setActiveCoverUrl] = useState<string | null | undefined>(coverUrl)
-  const [activeImages, setActiveImages] = useState<Record<string, TextEmbeddedImage> | undefined>(
-    textEmbeddedImages
-  )
-  const [switchingEpisode, setSwitchingEpisode] = useState(false)
-  const [switchHint, setSwitchHint] = useState<string | null>(null)
-
-  const [settings, setSettings] = useState<NovelReaderSettings>(() => loadNovelReaderSettings())
-
-  // 接入小说正文同款沉浸光感（启用纸面主题时彻底关闭环境光）
-  const {
-    ambientEnabled,
-    ambientBackground,
-    ambientPalette,
-    ambientAlgorithm,
-  } = useNovelExperimentalAmbientPalette(activeCoverUrl)
-  const isDark = useEffectiveIsDark()
-  const paperDisablesAmbient = isPaperThemeDisablingAmbient(settings)
-  const paperBackdropHex = resolvePaperBackdropHex(settings)
-  const ambientActive =
-    !paperDisablesAmbient && ambientEnabled && (!!ambientBackground || !!ambientPalette)
-  const ambientBgCss = generateAmbientBackgroundCss(ambientPalette, ambientAlgorithm, isDark)
-
-  const [controlsVisible, setControlsVisible] = useState(true)
-  const [showTypography, setShowTypography] = useState(false)
-  const [currentPage, setCurrentPage] = useState(propCurrentPage)
-  const [markerBusy, setMarkerBusy] = useState(false)
-  const sentCustomBgKeyRef = useRef<string>("")
-
-  // 当父组件 textEmbeddedImages 或 coverUrl 异步就绪时同步更新
-  useEffect(() => {
-    if (activeNovelId === novelId) {
-      if (textEmbeddedImages) setActiveImages(textEmbeddedImages)
-      if (coverUrl !== undefined) setActiveCoverUrl(coverUrl)
-    }
-  }, [novelId, textEmbeddedImages, coverUrl, activeNovelId])
-
-  // 监听版式变更（字体、字号、行距、以及横竖排切换）
-  useEffect(() => {
-    return onNovelReaderSettingsChanged((updated) => {
-      setSettings(updated)
-    })
-  }, [])
-
-  // 直接复用小说正文页的话数导航 Hook，随 activeNovelId 自动异步补齐系列全集链表
-  const nav = useSeriesEpisodeNav({
-    workID: activeNovelId,
-    seriesID,
-    seriesTitleFallback: seriesTitle,
-    kind: "novel",
-    initialPrev: activeNovelId === novelId ? seriesPrev : null,
-    initialNext: activeNovelId === novelId ? seriesNext : null,
-    initialEpisodeNumber: activeNovelId === novelId ? episodeNumber : null,
-  })
-
-  const currentChunkIdRef = useRef<string | null>(initialChunkId ?? null)
-  const novelIdRef = useRef(activeNovelId)
-  novelIdRef.current = activeNovelId
-
-  const controllerRef = useRef<any>(null)
-  if (!controllerRef.current) {
-    controllerRef.current = new WebViewController()
-  }
-  const controller = controllerRef.current
-
-  // 分块解析
-  const chunks = useMemo(() => {
-    if (!activeText) return []
-    return parseNovelToChunks(activeText, activeImages)
-  }, [activeText, activeImages])
-
-  const totalPages = useMemo(() => {
-    return Math.max(1, groupChunksByPage(chunks).length)
-  }, [chunks])
-
-  // 目录条目：与详情页同口径——章节优先，只有 [newpage] 的多页小说按页兜底
-  const tocItems = useMemo(() => {
-    if (totalPages <= 1) return []
-    const chapters = getNovelChapters(chunks)
-    if (chapters.length > 0) {
-      return chapters.map((chapter, index) => ({
-        id: chapter.id,
-        label: `${index + 1}. ${formatPixivRubyText(chapter.title)}`,
-      }))
-    }
-    return Array.from({ length: totalPages }, (_, index) => ({
-      id: `page-${index + 1}`,
-      label: `第 ${index + 1} 页`,
-    }))
-  }, [chunks, totalPages])
-  // Scripting 的 Menu 会把子项按「最后一项在最上面」渲染，翻转一次才是从小到大
-  const tocMenuItems = useMemo(() => [...tocItems].reverse(), [tocItems])
-
-  // 图片缓存
-  const [imageCache, setImageCache] = useState<
-    Record<string, { dataUrl: string; title?: string; author?: string; illustId?: number }>
-  >({})
-  const imageCacheRef = useRef(imageCache)
-  imageCacheRef.current = imageCache
-
-  // 环境光只更新当前已完成加载的文档；串行发送避免慢 JS 回包造成新旧配色倒序。
-  const readerAliveRef = useRef(true)
-  const htmlGenerationRef = useRef(0)
-  const readyGenerationRef = useRef(0)
-  // 本实例是否已经装载过一次：首次要排队等旧实例释放，之后换章 / 换方向直接换
-  const hasLoadedRef = useRef(false)
-  const ambientSnapshotRef = useRef({ bgCss: ambientBgCss, enabled: ambientActive })
-  ambientSnapshotRef.current = { bgCss: ambientBgCss, enabled: ambientActive }
-  const appliedAmbientRef = useRef<{
-    generation: number
-    bgCss: string
-    enabled: boolean | undefined
-  } | null>(null)
-  const ambientUpdateTailRef = useRef<Promise<void>>(Promise.resolve())
-  const syncAmbient = useCallback(() => {
-    const generation = htmlGenerationRef.current
-    ambientUpdateTailRef.current = ambientUpdateTailRef.current.then(async () => {
-      if (!readerAliveRef.current || !generation ||
-          generation !== htmlGenerationRef.current ||
-          generation !== readyGenerationRef.current) return
-      const ctrl = controllerRef.current
-      if (!ctrl) return
-      const snapshot = ambientSnapshotRef.current
-      const applied = appliedAmbientRef.current
-      if (applied?.generation === generation &&
-          applied.bgCss === snapshot.bgCss && applied.enabled === snapshot.enabled) return
-      const script = `if (window.updateAmbientBackground) { window.updateAmbientBackground(${JSON.stringify(snapshot.bgCss)}, ${JSON.stringify(snapshot.enabled)}); }`
-      await ctrl.evaluateJavaScript(script)
-      if (readerAliveRef.current && generation === htmlGenerationRef.current) {
-        appliedAmbientRef.current = { generation, ...snapshot }
-      }
-    }).catch(() => {})
-  }, [])
-
-  // 页面就绪时向 WebKit 重放所有已有缓存插图，避免「图片先到、节点后到」的时序问题
-  const replayLoadedImages = useCallback(() => {
-    const ctrl = controllerRef.current
-    if (!ctrl) return
-    const currentCached = imageCacheRef.current
-    const keys = Object.keys(currentCached)
-    if (keys.length === 0) return
-    for (const chunkId of keys) {
-      const item = currentCached[chunkId]
-      if (item?.dataUrl) {
-        const script = `if (window.updateNovelImage) { window.updateNovelImage(${JSON.stringify(chunkId)}, ${JSON.stringify(item.dataUrl)}, ${JSON.stringify(item.title || "")}, ${JSON.stringify(item.author || "")}, ${item.illustId ?? "null"}); }`
-        void ctrl.evaluateJavaScript(script).catch(() => {})
-      }
-    }
-  }, [])
-  const replayLoadedImagesRef = useRef(replayLoadedImages)
-  replayLoadedImagesRef.current = replayLoadedImages
-
-  // 关闭处理器：回传最终所在的 activeNovelId 与阅读位置
-  const handleClose = useCallback(() => {
-    triggerHaptic("light")
-    onClose(currentChunkIdRef.current, currentPage, activeNovelId)
-  }, [onClose, currentPage, activeNovelId])
-
-  // 切换书签
-  const handleToggleMarker = useCallback(async () => {
-    if (markerBusy || !onToggleMarker) return
-    triggerHaptic("medium")
-    setMarkerBusy(true)
-    try {
-      await onToggleMarker()
-    } finally {
-      setMarkerBusy(false)
-    }
-  }, [markerBusy, onToggleMarker])
-
-  // 跳页
-  const handlePageChange = useCallback(
-    (page: number) => {
-      triggerHaptic("selection")
-      setCurrentPage(page)
-      onJumpToPage?.(page)
-      const ctrl = controllerRef.current
-      if (ctrl) {
-        const targetId = `page-${page}`
-        const script = `
-          var el = document.getElementById(${JSON.stringify(targetId)}) || document.querySelector('[data-page="${page}"]');
-          if (el) el.scrollIntoView({ inline: 'start', block: 'start', behavior: 'smooth' });
-        `
-        void ctrl.evaluateJavaScript(script).catch(() => {})
-      }
-    },
-    [onJumpToPage]
-  )
-
-  // 目录跳转：章节 / 页码节点都在 WebView 内部，直接 scrollIntoView
-  const handleTOCJump = useCallback(
-    (targetId: string, page?: number) => {
-      triggerHaptic("light")
-      if (page && !isNaN(page) && page !== currentPage) {
-        setCurrentPage(page)
-      }
-      const ctrl = controllerRef.current
-      if (!ctrl) return
-      const script = `
-        var el = document.getElementById(${JSON.stringify(targetId)});
-        if (el) el.scrollIntoView({ inline: 'start', block: 'start', behavior: 'smooth' });
-      `
-      void ctrl.evaluateJavaScript(script).catch(() => {})
-    },
-    [currentPage]
-  )
-
-  // 沉浸阅读器内部静默换章管线（不退出全屏，瞬时无缝切章）
-  const handleSwitchEpisode = useCallback(
-    async (targetNovelId: number, direction: "prev" | "next") => {
-      if (targetNovelId === activeNovelId || switchingEpisode) return
-      triggerHaptic("light")
-      setSwitchingEpisode(true)
-      setSwitchHint(direction === "next" ? "正在载入下一话..." : "正在载入上一话...")
-
-      try {
-        const cached = getCachedNovel(targetNovelId)
-        const detailPromise = cached
-          ? Promise.resolve(cached)
-          : session.call((token) => novelDetail(targetNovelId, token))
-        const viewerPromise = session.call((token) => novelViewerData(targetNovelId, token))
-
-        const [detail, viewer] = await Promise.all([detailPromise, viewerPromise])
-
-        if (detail) {
-          cacheNovel(detail)
-          recordNovelHistory({ ...detail, is_muted: false, visible: true } as any)
-        }
-
-        const newTitle = detail?.title || (direction === "next" ? "下一话" : "上一话")
-        const newText = viewer?.text || ""
-        const newCover = extractNovelCoverUrl(detail)
-        const newImages =
-          viewer?.textEmbeddedImages ??
-          (detail as any)?.textEmbeddedImages ??
-          (detail as any)?.text_embedded_images ??
-          undefined
-
-        // 读取该新章节的历史进度（默认从开头开始）
-        const saved = getNovelProgress(targetNovelId)
-        const targetChunk = saved?.chunkId ?? null
-        const targetPage = saved?.page ?? 1
-
-        setActiveNovelId(targetNovelId)
-        setActiveTitle(newTitle)
-        setActiveText(newText)
-        setActiveCoverUrl(newCover)
-        setActiveImages(newImages)
-        setImageCache({})
-        setCurrentPage(targetPage)
-        currentChunkIdRef.current = targetChunk
-        novelIdRef.current = targetNovelId
-
-        // 视口平滑归位至开头
-        const ctrl = controllerRef.current
-        if (ctrl) {
-          void ctrl
-            .evaluateJavaScript(
-              "if (typeof scrollToNovelStart === 'function') { scrollToNovelStart(); } else { window.scrollTo(0, 0); }"
-            )
-            .catch(() => {})
-        }
-        triggerHaptic("success")
-      } catch {
-        triggerHaptic("error")
-        setSwitchHint("载入失败，请重试")
-        setTimeout(() => setSwitchHint(null), 2000)
-      } finally {
-        setSwitchingEpisode(false)
-        setSwitchHint(null)
-      }
-    },
-    [activeNovelId, switchingEpisode]
-  )
-
-  // 退出沉浸全屏时 dispose，并登记到释放闸门：下次进入（或进详情页）的首帧装载
-  // 会等这次释放结束，避免两份长文文档同时驻留导致白屏。
-  useEffect(() => {
-    return () => {
-      readerAliveRef.current = false
-      htmlGenerationRef.current += 1
-      readyGenerationRef.current = 0
-      disposeNovelWebViewController(controllerRef.current)
-    }
-  }, [])
-
-  // 保证 handler 闭包访问的均为最新引用
-  const activeNovelIdRef = useRef(activeNovelId)
-  activeNovelIdRef.current = activeNovelId
-  const currentPageRef = useRef(currentPage)
-  currentPageRef.current = currentPage
-  const onCloseRef = useRef(onClose)
-  onCloseRef.current = onClose
-  const onNavigateSeriesRef = useRef(onNavigateSeries)
-  onNavigateSeriesRef.current = onNavigateSeries
-  const handlePageChangeRef = useRef(handlePageChange)
-  handlePageChangeRef.current = handlePageChange
-  const handleSwitchEpisodeRef = useRef(handleSwitchEpisode)
-  handleSwitchEpisodeRef.current = handleSwitchEpisode
-
-  // 仅在组件挂载时注册一次 scriptMessageHandlers，绝不重复注册也不随切章销毁
-  const handlersRegisteredRef = useRef(false)
-  useEffect(() => {
-    const ctrl = controllerRef.current
-    if (!ctrl || handlersRegisteredRef.current) return
-    handlersRegisteredRef.current = true
-
-    void ctrl.addScriptMessageHandler("onProgressChange", (data: any) => {
-      if (!data) return
-      const page = typeof data.page === "number" ? data.page : 1
-      const chunkId = typeof data.chunkId === "string" ? data.chunkId : undefined
-      currentChunkIdRef.current = chunkId ?? null
-      if (page !== currentPageRef.current) {
-        triggerHaptic("selection")
-        setCurrentPage(page)
-      }
-      const id = activeNovelIdRef.current
-      if (id) {
-        recordNovelProgress(id, page, chunkId)
-      }
-    }).catch(() => {})
-
-    void ctrl.addScriptMessageHandler("toggleControls", () => {
-      setControlsVisible((prev) => !prev)
-    }).catch(() => {})
-
-    void ctrl.addScriptMessageHandler("readerReady", () => {
-      // ready 可能来自被替代的旧文档，只请求补发，不据此放行新加载。
-      syncAmbient()
-      replayLoadedImagesRef.current()
-    }).catch(() => {})
-
-    void ctrl.addScriptMessageHandler("openIllust", (data: any) => {
-      const illustId =
-        typeof data?.illustId === "number" ? data.illustId : parseInt(data?.illustId, 10)
-      if (illustId && !isNaN(illustId)) {
-        requestPixivRoute(`illust:${illustId}`)
-      }
-    }).catch(() => {})
-
-    void ctrl.addScriptMessageHandler("jumpToPage", (data: any) => {
-      const page = typeof data?.page === "number" ? data.page : parseInt(data?.page, 10)
-      if (page && !isNaN(page)) {
-        handlePageChangeRef.current(page)
-      }
-    }).catch(() => {})
-
-    void ctrl.addScriptMessageHandler("onSeriesNav", (data: any) => {
-      const action = data?.action
-      const id = typeof data?.id === "number" ? data.id : parseInt(data?.id, 10)
-      if (!id || isNaN(id)) return
-      if (action === "series") {
-        onCloseRef.current(currentChunkIdRef.current, currentPageRef.current, activeNovelIdRef.current)
-        if (onNavigateSeriesRef.current) {
-          onNavigateSeriesRef.current(id)
-        } else {
-          requestPixivRoute(`novelSeries:${id}`)
-        }
-      } else if (action === "prev" || action === "next") {
-        void handleSwitchEpisodeRef.current(id, action)
-      }
-    }).catch(() => {})
-
-    void ctrl.addScriptMessageHandler("openLink", (data: any) => {
-      const url = typeof data?.url === "string" ? data.url : ""
-      if (!url) return
-      if (url.startsWith("http://") || url.startsWith("https://")) {
-        void presentExternalURL(url)
-      } else {
-        const target = routeForDescriptionLink(url) ?? url
-        requestPixivRoute(target)
-      }
-    }).catch(() => {})
-  }, [])
-
-  // 仅在章节变更、文本分块变更、或横竖排方向切换时载入对应引擎的 HTML
-  useEffect(() => {
-    const generation = ++htmlGenerationRef.current
-    readyGenerationRef.current = 0
-    const ctrl = controllerRef.current
-    if (!ctrl || chunks.length === 0) return
-
-    const html = buildImmersiveHtml({
-      chunks,
-      settings,
-      initialChunkId: currentChunkIdRef.current,
-      initialPage: currentPage,
-      title: activeTitle,
-      seriesNav: nav,
-      imageCache: imageCacheRef.current,
-      ambientActive,
-      ambientBgCss,
-      allowContentWidth: Device.isiPad,
-      seriesNavTint: appCustomTintHex(),
-    })
-    sentCustomBgKeyRef.current =
-      settings.paperTheme === "custom_image" && settings.customBgFileName
-        ? `${settings.customBgFileName}|${settings.customBgVersion}`
-        : ""
-
-    const load = () => {
-      void (async () => {
-        if (!readerAliveRef.current || generation !== htmlGenerationRef.current) return
-        if (ctrl.isDisposed) return
-        const loaded = await ctrl.loadHTML(html)
-        // loadHTML 被替代/取消时返回 false；旧代次和卸载后的完成不能开闸。
-        if (!loaded || !readerAliveRef.current || generation !== htmlGenerationRef.current) return
-        readyGenerationRef.current = generation
-        syncAmbient()
-      })().catch(() => {})
-    }
-
-    // 首帧装载等上一个实例彻底释放；同实例内换章 / 换方向直接换
-    if (hasLoadedRef.current) {
-      load()
-    } else {
-      runAfterNovelWebViewRelease(load)
-      hasLoadedRef.current = true
-    }
-
-    return () => {
-      if (generation === htmlGenerationRef.current) {
-        htmlGenerationRef.current += 1
-        readyGenerationRef.current = 0
-      }
-    }
-  }, [activeNovelId, chunks, activeTitle, settings.layoutDirection])
-
-  // 当环境光色板异步就绪、换章或设置变更时，动态平滑热更新 WebKit 内部画布（0 重载、0 滚动跳变）
-  useEffect(() => {
-    syncAmbient()
-  }, [ambientPalette, ambientAlgorithm, isDark, ambientActive])
-
-  // 当系列导航数据异步就绪时，动态更新 HTML 中的系列翻页器状态
-  useEffect(() => {
-    const ctrl = controllerRef.current
-    if (!ctrl || !seriesID || nav.loading) return
-    const navPayload = {
-      seriesID: nav.seriesID,
-      seriesTitle: nav.seriesTitle,
-      episodeNumber: nav.episodeNumber,
-      hasPrev: nav.hasPrev,
-      prevID: nav.prevID,
-      hasNext: nav.hasNext,
-      nextID: nav.nextID,
-    }
-    const script = `if (window.updateSeriesNav) { window.updateSeriesNav(${JSON.stringify(navPayload)}); }`
-    void ctrl.evaluateJavaScript(script).catch(() => {})
-  }, [nav])
-
-  // 版式变更即时生效（字体、字号、字重、行高、段落、纸面主题与自定义背景图热更新）
-  useEffect(() => {
-    const ctrl = controllerRef.current
-    if (!ctrl) return
-
-    const desiredKey =
-      settings.paperTheme === "custom_image" && settings.customBgFileName
-        ? `${settings.customBgFileName}|${settings.customBgVersion}`
-        : ""
-    const needBgDataUrl = desiredKey !== sentCustomBgKeyRef.current
-    const payload = buildTypographyPayload(settings, {
-      includeCustomBgDataUrl: needBgDataUrl,
-      allowContentWidth: Device.isiPad,
-    })
-    if (needBgDataUrl) {
-      sentCustomBgKeyRef.current = desiredKey
-    }
-
-    const script = `if (window.applyTypography) { window.applyTypography(${JSON.stringify(payload)}); }`
-    void ctrl.evaluateJavaScript(script).catch(() => {})
-    syncAmbient()
-  }, [settings, syncAmbient])
-
-  // 异步加载正文插图
-  useEffect(() => {
-    let active = true
-
-    for (const chunk of chunks) {
-      if (chunk.type === "uploadedimage") {
-        const url = resolveUploadedImageUrl(chunk, activeImages)
-        if (!url || imageCacheRef.current[chunk.id]?.dataUrl) continue
-
-        void (async () => {
-          try {
-            const path = await loadImage(url, -1000)
-            if (!active || !path) return
-            const dataUrl = getLocalImageDataUrl(path)
-            if (!dataUrl) return
-            setImageCache((prev) => ({ ...prev, [chunk.id]: { dataUrl } }))
-            const ctrl = controllerRef.current
-            if (ctrl) {
-              const script = `if (window.updateNovelImage) { window.updateNovelImage(${JSON.stringify(chunk.id)}, ${JSON.stringify(dataUrl)}); }`
-              void ctrl.evaluateJavaScript(script).catch(() => {})
-            }
-          } catch {}
-        })()
-      } else if (chunk.type === "pixivimage" && chunk.illustId) {
-        const illustId = chunk.illustId
-        if (imageCacheRef.current[chunk.id]?.dataUrl) continue
-
-        void (async () => {
-          try {
-            const illust = await session.call((token) => illustrationDetail(illustId, token))
-            if (!active || !illust) return
-            const pageIdx = Math.max(0, (chunk.page || 1) - 1)
-            const url = imageUrlOf(illust, pageIdx, "large")
-            if (!url) return
-            const path = await loadImage(url, -1000)
-            if (!active || !path) return
-            const dataUrl = getLocalImageDataUrl(path)
-            if (!dataUrl) return
-            const illustTitle = illust.title || `Pixiv 插画 #${illustId}`
-            const author = illust.user?.name || ""
-            setImageCache((prev) => ({
-              ...prev,
-              [chunk.id]: {
-                dataUrl,
-                title: illustTitle,
-                author,
-                illustId,
-              },
-            }))
-            const ctrl = controllerRef.current
-            if (ctrl) {
-              const script = `if (window.updateNovelImage) { window.updateNovelImage(${JSON.stringify(chunk.id)}, ${JSON.stringify(dataUrl)}, ${JSON.stringify(illustTitle)}, ${JSON.stringify(author)}, ${illustId}); }`
-              void ctrl.evaluateJavaScript(script).catch(() => {})
-            }
-          } catch {}
-        })()
-      }
-    }
-
-    return () => {
-      active = false
-    }
-  }, [chunks, activeImages])
-
-  const metrics = useLayoutMetrics()
-  const topInset = Device.isiPad ? 24 : (metrics.isLandscape ? 16 : 60)
-  const bottomInset = metrics.isLandscape ? 18 : (Device.screen.height > 800 ? 32 : 16)
-  const horizontalInset = metrics.isLandscape ? 32 : 20
-
-  return (
-    <NavigationStack tint={appCustomTint()}>
-      <ZStack
-        frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-        background={(paperBackdropHex ?? "systemBackground") as Color}
-        preferredColorScheme={isDark ? "dark" : "light"}
-        environments={{ colorScheme: isDark ? "dark" : "light" }}
-        navigationBarVisibility="hidden"
-        statusBarHidden={!controlsVisible}
-        toolbarVisibility={{
-          visibility: controlsVisible ? "visible" : "hidden",
-          bars: ["statusBar"],
-        }}
-        ignoresSafeArea={true}
-      >
-      {/* 0. 沉浸式环境光大画布（启用纸面主题时隐藏，改由纸面底色兜底） */}
-      {paperDisablesAmbient ? (
-        <Rectangle fill={(paperBackdropHex ?? "systemBackground") as Color} ignoresSafeArea={true} />
-      ) : isVirtualNode(ambientBackground) ? (
-        ambientBackground
-      ) : (
-        <Rectangle fill={ambientBackground ?? "clear"} ignoresSafeArea={true} />
-      )}
-
-      {/* 1. 核心 WebView 纯净渲染引擎（横竖双引擎无缝调度） */}
-      <WebView controller={controller} frame={{ maxWidth: "infinity", maxHeight: "infinity" }} />
-
-      {/* 2. 顶部自绘悬浮操作栏（完全替代系统 NavigationBar，彻底消除高度推挤震荡） */}
-      <VStack
-        frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "top" }}
-        padding={{ top: topInset, horizontal: horizontalInset }}
-        opacity={controlsVisible ? 1 : 0}
-        animation={{ animation: Animation.smooth({ duration: 0.25 }), value: controlsVisible }}
-        allowsHitTesting={controlsVisible}
-      >
-        <HStack alignment="center" frame={{ maxWidth: "infinity" }}>
-          {/* 左上角：关闭按钮 */}
-          <Button buttonStyle="plain" action={handleClose}>
-            <ZStack
-              alignment="center"
-              frame={{ width: 44, height: 44 }}
-              glassEffect={appInteractiveGlass("circle")}
-              contentShape="circle"
-              shadow={shadowFloat}
-            >
-              <Image
-                systemName="xmark"
-                font="body"
-                fontWeight="medium"
-                foregroundStyle="label"
-              />
-            </ZStack>
-          </Button>
-
-          <Spacer />
-
-          {/* 右上角：版式设置按钮 */}
-          <Button
-            buttonStyle="plain"
-            action={() => {
-              triggerHaptic("light")
-              setShowTypography(true)
-            }}
-          >
-            <ZStack
-              alignment="center"
-              frame={{ width: 44, height: 44 }}
-              glassEffect={appInteractiveGlass("circle")}
-              contentShape="circle"
-              shadow={shadowFloat}
-            >
-              <Image
-                systemName="a.square"
-                font="body"
-                fontWeight="medium"
-                foregroundStyle="label"
-              />
-            </ZStack>
-          </Button>
-        </HStack>
-      </VStack>
-
-
-      {/* 3. 底部悬浮双球：左下书签、右下目录（仅轻点切换显隐） */}
-      <VStack frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "bottom" }}>
-        <HStack
-          alignment="center"
-          frame={{ maxWidth: "infinity" }}
-          padding={{ horizontal: horizontalInset, bottom: bottomInset }}
-          opacity={controlsVisible ? 1 : 0}
-          animation={{ animation: Animation.smooth({ duration: 0.25 }), value: controlsVisible }}
-          allowsHitTesting={controlsVisible}
-        >
-          {onToggleMarker ? (
-            <Button buttonStyle="plain" action={() => void handleToggleMarker()}>
-              <ZStack
-                alignment="center"
-                frame={{ width: 46, height: 46 }}
-                glassEffect={appInteractiveGlass("circle")}
-                contentShape="circle"
-                shadow={shadowFloat}
-              >
-                <Image
-                  systemName={markerPage === currentPage ? "book.pages.fill" : "book.pages"}
-                  font="headline"
-                  fontWeight="semibold"
-                  foregroundStyle={markerPage === currentPage ? "systemBlue" : "label"}
-                />
-              </ZStack>
-            </Button>
-          ) : (
-            <VStack frame={{ width: 46, height: 46 }} />
-          )}
-
-          <Spacer />
-
-          {tocItems.length > 0 ? (
-            <Menu
-              label={
-                <ZStack
-                  alignment="center"
-                  frame={{ width: 46, height: 46 }}
-                  glassEffect={appInteractiveGlass("circle")}
-                  contentShape="circle"
-                  shadow={shadowFloat}
-                >
-                  <Image
-                    systemName="list.bullet"
-                    font="headline"
-                    fontWeight="semibold"
-                    foregroundStyle="label"
-                  />
-                </ZStack>
-              }
-            >
-              {tocMenuItems.map((item) => (
-                <Button
-                  key={item.id}
-                  title={item.label}
-                  action={() =>
-                    handleTOCJump(
-                      item.id,
-                      item.id.startsWith("page-")
-                        ? parseInt(item.id.slice(5), 10)
-                        : undefined
-                    )
-                  }
-                />
-              ))}
-            </Menu>
-          ) : (
-            <VStack frame={{ width: 46, height: 46 }} />
-          )}
-        </HStack>
-      </VStack>
-
-      {/* 4. 章节切换中精致毛玻璃胶囊提示 */}
-      {switchingEpisode || switchHint ? (
-        <VStack
-          frame={{ maxWidth: "infinity", maxHeight: "infinity", alignment: "center" }}
-        >
-          <HStack
-            spacing={10}
-            padding={{ horizontal: 20, vertical: 14 }}
-            glassEffect={appGlass("capsule")}
-            contentShape="capsule"
-            alignment="center"
-            shadow={shadowFloat}
-          >
-            {switchingEpisode ? (
-              <ProgressView progressViewStyle="circular" controlSize="small" />
-            ) : null}
-            <Text font="subheadline" fontWeight="medium" foregroundStyle="label">
-              {switchHint ?? "正在载入新章节..."}
-            </Text>
-          </HStack>
-        </VStack>
-      ) : null}
-
-      {/* 5. 版式设置模态 sheet */}
-      <VStack
-        frame={{ width: 0, height: 0 }}
-        sheet={{
-          isPresented: showTypography,
-          onChanged: setShowTypography,
-          content: (
-            <NovelTypographySheet
-              allowContentWidth={Device.isiPad}
-              onClose={() => setShowTypography(false)}
-            />
-          ),
-        }}
-      />
-
-      {/* 6. 多任务隐私保护遮罩 */}
-      <PrivacyShield />
-
-      {/* 7. 灵动岛区域品牌玻璃胶囊（小说沉浸阅读时始终常驻） */}
-      <DynamicIslandBrandCapsule />
-    </ZStack>
-  </NavigationStack>
-)
 }

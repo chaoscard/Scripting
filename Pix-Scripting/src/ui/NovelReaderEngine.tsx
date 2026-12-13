@@ -31,11 +31,12 @@ import { presentExternalURL, routeForDescriptionLink } from "./components"
 import { appCustomTintHex } from "./components/glass"
 import { recordNovelProgress } from "../store/novelProgress"
 import { useSeriesEpisodeNav } from "./SeriesEpisodePager"
-import { buildImmersiveHtml } from "./NovelImmersiveReader"
+import { buildImmersiveHtml } from "./novelHtmlBuilder"
 import {
   buildTypographyPayload,
   disposeNovelWebViewController,
   getLocalImageDataUrl,
+  resolvePaperBgKey,
   resolveUploadedImageUrl,
   runAfterNovelWebViewRelease,
 } from "./novelReaderShared"
@@ -43,10 +44,8 @@ import {
 /**
  * 纯正文 WebView 引擎：只负责「把小说正文渲染成可自滚的 HTML + 消息桥」。
  *
- * 与 NovelImmersiveReaderView 同源，但刻意不含：浮球、顶栏、换章管线、书签。
- * 这些由调用方（小说详情页 / 沉浸外壳）自己组织，避免两份 UI 逻辑纠缠。
- *
- * 坐标体系：chunk 是 DOM 节点，跳转一律走 scrollIntoView，没有任何像素反查。
+ * 浮球、顶栏、书签等交互由调用方（小说详情页）组织。
+ * 坐标体系：chunk 是 DOM 节点，跳转一律走锚点滚动，没有任何像素反查。
  */
 
 export interface NovelReaderEngineProps {
@@ -420,10 +419,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
       allowContentWidth,
       seriesNavTint: appCustomTintHex(),
     })
-    sentCustomBgKeyRef.current =
-      settings.paperTheme === "custom_image" && settings.customBgFileName
-        ? `${settings.customBgFileName}|${settings.customBgVersion}`
-        : ""
+    sentCustomBgKeyRef.current = resolvePaperBgKey(settings)
 
     const load = () => {
       void (async () => {
@@ -463,10 +459,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
     const ctrl = controllerRef.current
     if (!ctrl) return
 
-    const desiredKey =
-      settings.paperTheme === "custom_image" && settings.customBgFileName
-        ? `${settings.customBgFileName}|${settings.customBgVersion}`
-        : ""
+    const desiredKey = resolvePaperBgKey(settings)
     const needBgDataUrl = desiredKey !== sentCustomBgKeyRef.current
     const payload = buildTypographyPayload(settings, {
       includeCustomBgDataUrl: needBgDataUrl,

@@ -1995,17 +1995,6 @@ export function SettingsView() {
             }
           >
             <Toggle
-              value={settings.novelImmersiveReaderEnabled}
-              onChanged={(val) => update({ novelImmersiveReaderEnabled: val })}
-            >
-              <VStack alignment="leading" spacing={2}>
-                <Text font="body">小说沉浸阅读入口</Text>
-                <Text font="caption" foregroundStyle="secondaryLabel">
-                  正文页纯净全屏阅读入口
-                </Text>
-              </VStack>
-            </Toggle>
-            <Toggle
               value={settings.mockFreeUser}
               onChanged={(val) => update({ mockFreeUser: val })}
             >

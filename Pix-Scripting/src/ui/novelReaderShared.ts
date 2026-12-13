@@ -1,5 +1,4 @@
-// 小说阅读链路共用工具：详情页正文引擎（NovelReaderEngine）与沉浸阅读器（NovelImmersiveReader）共用。
-// 2026-12-02 收敛：这四个函数原先在两个文件里各存一份，改一侧容易漏另一侧。
+// 小说阅读链路共用工具：供正文引擎（NovelReaderEngine）与 HTML 排版构建器（novelHtmlBuilder）使用。
 import {
   isPaperThemeDisablingAmbient,
   loadCustomBgDataUrl,
@@ -220,6 +219,17 @@ export interface NovelTypographyPayload {
   customBgBlurPx: number
 }
 
+/** 解析当前生效的纸面纹理图标识键（供首帧与增量热更新去重，涵盖自定义图片与内置纸纹主题） */
+export function resolvePaperBgKey(settings: NovelReaderSettings): string {
+  if (settings.paperTheme === "custom_image") {
+    return settings.customBgFileName
+      ? `${settings.customBgFileName}|${settings.customBgVersion}`
+      : ""
+  }
+  const spec = resolvePaperThemePalette(settings)
+  return spec.builtinBgKey && spec.builtinBgDataUrl ? spec.builtinBgKey : ""
+}
+
 /**
  * 排版参数唯一真源：同时供横竖排首帧 HTML 与 window.applyTypography 热更新使用。
  *
@@ -313,39 +323,43 @@ export function buildTypographyPayload(
     options?.allowContentWidth && settings.contentWidth === "comfortable" ? "70%" : "none"
 
   const paperActive = isPaperThemeDisablingAmbient(settings)
+  const paperSpec = paperActive ? resolvePaperThemePalette(settings) : null
   let paperVars: NovelPaperCssVars | null = null
-  if (paperActive) {
-    const spec = resolvePaperThemePalette(settings)
+  if (paperSpec) {
     paperVars = {
-      bg: spec.bg,
-      text: spec.text,
-      secondary: spec.secondary,
-      divider: spec.divider,
-      accent: spec.accent,
-      cardBg: spec.cardBg,
-      cardBorder: spec.cardBorder,
+      bg: paperSpec.bg,
+      text: paperSpec.text,
+      secondary: paperSpec.secondary,
+      divider: paperSpec.divider,
+      accent: paperSpec.accent,
+      cardBg: paperSpec.cardBg,
+      cardBorder: paperSpec.cardBorder,
       glassShadow:
-        spec.colorScheme === "dark" ? WEB_GLASS_SHADOW.dark : WEB_GLASS_SHADOW.light,
+        paperSpec.colorScheme === "dark" ? WEB_GLASS_SHADOW.dark : WEB_GLASS_SHADOW.light,
     }
   }
 
   const isCustomImage = settings.paperTheme === "custom_image"
-  const customBgKey =
-    isCustomImage && settings.customBgFileName
-      ? `${settings.customBgFileName}|${settings.customBgVersion}`
-      : ""
+  const isBuiltinBg = Boolean(
+    !isCustomImage && paperSpec?.builtinBgKey && paperSpec?.builtinBgDataUrl
+  )
+  const customBgKey = resolvePaperBgKey(settings)
   const includeDataUrl = options?.includeCustomBgDataUrl !== false
-  const loadedDataUrl =
-    isCustomImage && settings.customBgFileName && includeDataUrl
+  const loadedDataUrl = includeDataUrl
+    ? isCustomImage && settings.customBgFileName
       ? loadCustomBgDataUrl(settings.customBgFileName, settings.customBgVersion)
+      : isBuiltinBg
+      ? paperSpec!.builtinBgDataUrl
       : undefined
-  const customBgActive = isCustomImage && Boolean(settings.customBgFileName)
+    : undefined
+  const customBgActive = (isCustomImage && Boolean(settings.customBgFileName)) || isBuiltinBg
 
   const overlayAlpha = Math.max(0, Math.min(0.85, settings.customBgOverlayOpacity)).toFixed(2)
-  const customBgOverlayCss =
-    settings.customBgTone === "dark"
-      ? `rgba(14, 15, 18, ${overlayAlpha})`
-      : `rgba(255, 252, 246, ${overlayAlpha})`
+  const customBgOverlayCss = isBuiltinBg
+    ? "transparent"
+    : settings.customBgTone === "dark"
+    ? `rgba(14, 15, 18, ${overlayAlpha})`
+    : `rgba(255, 252, 246, ${overlayAlpha})`
 
   const payload: NovelTypographyPayload = {
     fontFamily,
@@ -373,9 +387,9 @@ export function buildTypographyPayload(
     paperVars,
     customBgActive,
     customBgKey,
-    customBgFit: settings.customBgFit,
+    customBgFit: isBuiltinBg ? "cover" : settings.customBgFit,
     customBgOverlayCss,
-    customBgBlurPx: Math.max(0, Math.min(20, Math.round(settings.customBgBlur))),
+    customBgBlurPx: isBuiltinBg ? 0 : Math.max(0, Math.min(20, Math.round(settings.customBgBlur))),
   }
   if (includeDataUrl) {
     payload.customBgDataUrl = loadedDataUrl ?? null
