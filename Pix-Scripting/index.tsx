@@ -1,6 +1,6 @@
 import { Navigation, Script } from "scripting"
 import { RootView } from "./src/ui/appRoot"
-import { PermissionGuideSheet } from "./src/ui/components/PermissionGuideSheet"
+import { PermissionGuidePresenter } from "./src/ui/components/PermissionGuideSheet"
 import {
   bootstrapStorage,
   cleanupAppResources,
@@ -49,8 +49,9 @@ async function main() {
     console.log("[Boot] hasCompletedPermissionGuide:", completedGuide)
     if (!completedGuide) {
       const agreed = await Navigation.present<boolean>({
-        element: <PermissionGuideSheet />,
-        modalPresentationStyle: "pageSheet",
+        element: <PermissionGuidePresenter />,
+        modalPresentationStyle: "fullScreen",
+        modalTransitionStyle: "crossDissolve",
       })
       console.log("[Boot] permission guide result:", agreed)
       if (agreed !== true) {

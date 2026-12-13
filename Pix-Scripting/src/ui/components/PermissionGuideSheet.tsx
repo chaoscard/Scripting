@@ -8,6 +8,9 @@ import {
   Text,
   VStack,
   ZStack,
+  useEffect,
+  useRef,
+  useState,
   type Color,
 } from "scripting"
 import {
@@ -16,6 +19,7 @@ import {
 } from "./pageChrome"
 import { triggerStandardHaptic } from "../../platform/haptics"
 import { getCachedCustomTint } from "../../store/settings"
+import { DreamyFluidBackground } from "./DreamyBackground"
 import { shadowAura } from "./shadow"
 
 interface PermissionGuideItem {
@@ -121,145 +125,209 @@ export function PermissionGuideSheet(props: {
   }
 
   return (
-    <NavigationStack
+    <ZStack
+      frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
       presentationDetents={["large"]}
       presentationDragIndicator="visible"
       tint={customTint}
     >
-      <VStack
-        spacing={0}
-        frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-        toolbarBackground={PAGE_TOOLBAR_BACKGROUND}
-        toolbarBackgroundVisibility={PAGE_TOOLBAR_BACKGROUND_VISIBILITY}
-        scrollEdgeEffectStyle={{ style: "soft", edges: "top" }}
-        navigationTitle="权限说明"
-        navigationBarTitleDisplayMode="inline"
-        toolbar={{
-          topBarLeading: (
-            <Button action={handleSkip}>
-              <Image systemName="xmark" font="headline" />
-            </Button>
-          ),
-        }}
+      <NavigationStack
+        presentationDetents={["large"]}
+        presentationDragIndicator="visible"
+        tint={customTint}
       >
-        <ScrollView frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
-          <VStack
-            alignment="leading"
-            spacing={16}
-            padding={{ horizontal: 20, top: 8, bottom: 16 }}
-          >
-            {/* 顶部紧凑醒目标题区 */}
+        <VStack
+          spacing={0}
+          frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+          toolbarBackground={PAGE_TOOLBAR_BACKGROUND}
+          toolbarBackgroundVisibility={PAGE_TOOLBAR_BACKGROUND_VISIBILITY}
+          scrollEdgeEffectStyle={{ style: "soft", edges: "top" }}
+          navigationTitle="权限说明"
+          navigationBarTitleDisplayMode="inline"
+          toolbar={{
+            topBarLeading: (
+              <Button action={handleSkip}>
+                <Image systemName="xmark" font="headline" />
+              </Button>
+            ),
+          }}
+        >
+          <ScrollView frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
             <VStack
-              alignment="center"
-              spacing={8}
-              frame={{ maxWidth: "infinity", alignment: "center" }}
-              padding={{ top: 4, bottom: 4 }}
+              alignment="leading"
+              spacing={16}
+              padding={{ horizontal: 20, top: 8, bottom: 16 }}
             >
-              <ZStack
+              {/* 顶部紧凑醒目标题区 */}
+              <VStack
                 alignment="center"
-                frame={{ width: 50, height: 50 }}
-                background="systemBlue"
-                clipShape={{ type: "rect", cornerRadius: 15 }}
-                shadow={shadowAura("rgba(0, 122, 255, 0.3)", 8, 3)}
+                spacing={8}
+                frame={{ maxWidth: "infinity", alignment: "center" }}
+                padding={{ top: 4, bottom: 4 }}
               >
-                <Image
-                  systemName="checkmark.shield.fill"
-                  font={25}
-                  foregroundStyle="white"
-                />
-              </ZStack>
-              <Text font="title3" fontWeight="bold">
-                欢迎使用 Pix-Scripting
-              </Text>
-              <Text
-                font="footnote"
-                foregroundStyle="secondaryLabel"
-                multilineTextAlignment="center"
-              >
-                为保障完整体验，本脚本需要申请以下 5 项权限
-              </Text>
-            </VStack>
-
-            {/* 权限用途清单 */}
-            <VStack spacing={14}>
-              {PERMISSION_LIST.map((item) => (
-                <HStack
-                  key={item.id}
-                  spacing={12}
-                  alignment="top"
-                  frame={{ maxWidth: "infinity", alignment: "leading" }}
+                <ZStack
+                  alignment="center"
+                  frame={{ width: 50, height: 50 }}
+                  background="systemBlue"
+                  clipShape={{ type: "rect", cornerRadius: 15 }}
+                  shadow={shadowAura("rgba(0, 122, 255, 0.3)", 8, 3)}
                 >
-                  <ZStack
-                    alignment="center"
-                    frame={{ width: 40, height: 40 }}
-                    background={item.iconBg}
-                    clipShape={{ type: "rect", cornerRadius: 11 }}
-                  >
-                    <Image
-                      systemName={item.symbol}
-                      font={18}
-                      foregroundStyle={item.iconColor}
-                    />
-                  </ZStack>
+                  <Image
+                    systemName="checkmark.shield.fill"
+                    font={25}
+                    foregroundStyle="white"
+                  />
+                </ZStack>
+                <Text font="title3" fontWeight="bold">
+                  欢迎使用 Pix-Scripting
+                </Text>
+                <Text
+                  font="footnote"
+                  foregroundStyle="secondaryLabel"
+                  multilineTextAlignment="center"
+                >
+                  为保障完整体验，本脚本需要申请以下 5 项权限
+                </Text>
+              </VStack>
 
-                  <VStack
-                    alignment="leading"
-                    spacing={2}
+              {/* 权限用途清单 */}
+              <VStack spacing={14}>
+                {PERMISSION_LIST.map((item) => (
+                  <HStack
+                    key={item.id}
+                    spacing={12}
+                    alignment="top"
                     frame={{ maxWidth: "infinity", alignment: "leading" }}
                   >
-                    <Text font="subheadline" fontWeight="bold">
-                      {item.title}
-                    </Text>
-                    <Text
-                      font="caption"
-                      fontWeight="semibold"
-                      foregroundStyle={item.badgeColor}
+                    <ZStack
+                      alignment="center"
+                      frame={{ width: 40, height: 40 }}
+                      background={item.iconBg}
+                      clipShape={{ type: "rect", cornerRadius: 11 }}
                     >
-                      {item.subtitle}
-                    </Text>
-                    <Text
-                      font="caption"
-                      foregroundStyle="secondaryLabel"
-                      lineSpacing={2}
-                    >
-                      {item.description}
-                    </Text>
-                  </VStack>
-                </HStack>
-              ))}
-            </VStack>
+                      <Image
+                        systemName={item.symbol}
+                        font={18}
+                        foregroundStyle={item.iconColor}
+                      />
+                    </ZStack>
 
-            {/* 隐私与操作说明 + 同意按钮 */}
-            <VStack
-              alignment="center"
-              spacing={10}
-              padding={{ top: 10 }}
-              frame={{ maxWidth: "infinity" }}
-            >
-              <Text
-                font="caption2"
-                foregroundStyle="secondaryLabel"
-                lineLimit={1}
-                minScaleFactor={0.85}
-                multilineTextAlignment="center"
-              >
-                数据仅存本地或个人 iCloud，可随时在脚本权限中修改
-              </Text>
-              <Button
-                action={handleAgree}
-                buttonStyle="glassProminent"
-                tint={buttonTint}
-                controlSize="large"
+                    <VStack
+                      alignment="leading"
+                      spacing={2}
+                      frame={{ maxWidth: "infinity", alignment: "leading" }}
+                    >
+                      <Text font="subheadline" fontWeight="bold">
+                        {item.title}
+                      </Text>
+                      <Text
+                        font="caption"
+                        fontWeight="semibold"
+                        foregroundStyle={item.badgeColor}
+                      >
+                        {item.subtitle}
+                      </Text>
+                      <Text
+                        font="caption"
+                        foregroundStyle="secondaryLabel"
+                        lineSpacing={2}
+                      >
+                        {item.description}
+                      </Text>
+                    </VStack>
+                  </HStack>
+                ))}
+              </VStack>
+
+              {/* 隐私与操作说明 + 同意按钮 */}
+              <VStack
+                alignment="center"
+                spacing={10}
+                padding={{ top: 12 }}
                 frame={{ maxWidth: "infinity" }}
               >
-                <Text font="headline" fontWeight="bold" foregroundStyle="white">
-                  同意并申请权限
+                <Text
+                  font="caption2"
+                  foregroundStyle="secondaryLabel"
+                  lineLimit={1}
+                  minScaleFactor={0.85}
+                  multilineTextAlignment="center"
+                >
+                  数据仅存本地或个人 iCloud，可随时在脚本权限中修改
                 </Text>
-              </Button>
+                <Button
+                  action={handleAgree}
+                  buttonStyle="glassProminent"
+                  tint={buttonTint}
+                  controlSize="large"
+                  frame={{ maxWidth: "infinity" }}
+                >
+                  <Text font="headline" fontWeight="bold" foregroundStyle="white">
+                    同意并申请权限
+                  </Text>
+                </Button>
+              </VStack>
             </VStack>
-          </VStack>
-        </ScrollView>
-      </VStack>
-    </NavigationStack>
+          </ScrollView>
+        </VStack>
+      </NavigationStack>
+    </ZStack>
+  )
+}
+
+/**
+ * 独立弹窗宿主（供 index.tsx 使用）：
+ * 通过 SwiftUI 原生 .sheet 拉起 PermissionGuideSheet，确保与 FeatureHighlightsSheet
+ * 拥有完全一致的顶部拖动手柄小横条（presentationDragIndicator="visible"）及圆角质感；
+ * 用户操作后收起 Sheet 并 dismiss 自身，将结果返回给顶层 main() 再调用 Script.requestAccess。
+ */
+export function PermissionGuidePresenter() {
+  const dismiss = Navigation.useDismiss()
+  const [showSheet, setShowSheet] = useState(false)
+  const showSheetRef = useRef(false)
+  const resolvedRef = useRef(false)
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      if (!resolvedRef.current) {
+        showSheetRef.current = true
+        setShowSheet(true)
+      }
+    }, 120)
+    return () => clearTimeout(timer)
+  }, [])
+
+  const finish = (agreed: boolean) => {
+    if (resolvedRef.current) return
+    resolvedRef.current = true
+    showSheetRef.current = false
+    setShowSheet(false)
+    setTimeout(() => {
+      dismiss(agreed)
+    }, agreed ? 300 : 180)
+  }
+
+  return (
+    <ZStack
+      frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+      ignoresSafeArea={true}
+      background="systemBackground"
+      sheet={{
+        isPresented: showSheet,
+        onChanged: (val: boolean) => {
+          if (!val && showSheetRef.current) {
+            finish(false)
+          }
+        },
+        content: (
+          <PermissionGuideSheet
+            onAgree={() => finish(true)}
+            onSkip={() => finish(false)}
+          />
+        ),
+      }}
+    >
+      <DreamyFluidBackground />
+    </ZStack>
   )
 }
