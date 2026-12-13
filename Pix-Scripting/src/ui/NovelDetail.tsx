@@ -20,6 +20,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type Color,
   type ScenePhase,
   type VirtualNode,
 } from "scripting"
@@ -103,6 +104,14 @@ import {
 import { CommentsSheet } from "./comments"
 import { NovelAISheet, type NovelAIMode } from "./aiSheet"
 import { NovelTypographySheet } from "./NovelTypographySheet"
+import {
+  isPaperThemeDisablingAmbient,
+  loadNovelReaderSettings,
+  onNovelReaderSettingsChanged,
+  resolvePaperBackdropHex,
+  resolvePaperThemeColorScheme,
+  type NovelReaderSettings,
+} from "../store/novelReaderSettings"
 import { cleanHtmlCaption } from "../api/aiService"
 import { requestPixivRoute, onActiveTabChanged } from "../store/routeNavigation"
 import { AppNavigationLink, useDualRoute } from "./DualRouteContext"
@@ -181,6 +190,17 @@ export function NovelDetailView(props: { novelID: number }) {
   const [showComments, setShowComments] = useState(false)
   const [showAISheet, setShowAISheet] = useState(false)
   const [showTypographySheet, setShowTypographySheet] = useState(false)
+  const [readerSettings, setReaderSettings] = useState<NovelReaderSettings>(() =>
+    loadNovelReaderSettings()
+  )
+  useEffect(() => {
+    return onNovelReaderSettingsChanged((updated) => {
+      setReaderSettings(updated)
+    })
+  }, [])
+  const paperDisablesAmbient = isPaperThemeDisablingAmbient(readerSettings)
+  const paperBackdropHex = resolvePaperBackdropHex(readerSettings)
+  const paperColorScheme = resolvePaperThemeColorScheme(readerSettings)
   const [showImmersiveReader, setShowImmersiveReader] = useState(false)
   const [aiMode, setAIMode] = useState<NovelAIMode>("caption")
   const [markerPage, setMarkerPage] = useNovelMarker(novelID, null)
@@ -776,8 +796,13 @@ export function NovelDetailView(props: { novelID: number }) {
   // 只有完全没有数据时才落到这个占位页，与插画详情页同一口径。
   if (!novel) {
     return (
-      <ZStack>
-        {isVirtualNode(ambientBackground) ? (
+      <ZStack
+        preferredColorScheme={paperColorScheme ?? undefined}
+        environments={paperColorScheme ? { colorScheme: paperColorScheme } : undefined}
+      >
+        {paperDisablesAmbient ? (
+          <Rectangle fill={(paperBackdropHex ?? "systemBackground") as Color} ignoresSafeArea={true} />
+        ) : isVirtualNode(ambientBackground) ? (
           ambientBackground
         ) : (
           <Rectangle fill={ambientBackground ?? "clear"} ignoresSafeArea={true} />
@@ -1079,11 +1104,15 @@ export function NovelDetailView(props: { novelID: number }) {
         return (
     <ZStack
       alignment="bottom"
-      background="systemBackground"
+      background={(paperBackdropHex ?? "systemBackground") as Color}
+      preferredColorScheme={paperColorScheme ?? undefined}
+      environments={paperColorScheme ? { colorScheme: paperColorScheme } : undefined}
       toolbarBackground={PAGE_TOOLBAR_BACKGROUND}
       toolbarBackgroundVisibility={PAGE_TOOLBAR_BACKGROUND_VISIBILITY}
     >
-      {isVirtualNode(ambientBackground) ? (
+      {paperDisablesAmbient ? (
+        <Rectangle fill={(paperBackdropHex ?? "systemBackground") as Color} ignoresSafeArea={true} />
+      ) : isVirtualNode(ambientBackground) ? (
         ambientBackground
       ) : (
         <Rectangle fill={ambientBackground ?? "clear"} ignoresSafeArea={true} />
@@ -1348,7 +1377,7 @@ export function NovelDetailView(props: { novelID: number }) {
             seriesPrev={current.series_prev}
             seriesNext={current.series_next}
             episodeNumber={resolvedEpisodeNumber}
-            ambientEnabled={ambientEnabled}
+            ambientEnabled={ambientEnabled && !paperDisablesAmbient}
             ambientPalette={ambientPalette}
             ambientAlgorithm={ambientAlgorithm}
             jumpTarget={jumpTarget}

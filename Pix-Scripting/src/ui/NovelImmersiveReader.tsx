@@ -28,9 +28,11 @@ import { useLayoutMetrics, useEffectiveIsDark } from "./Hooks"
 import { presentExternalURL, routeForDescriptionLink } from "./components"
 import { requestPixivRoute } from "../store/routeNavigation"
 import {
-  calculateLineSpacing,
+  isPaperThemeDisablingAmbient,
   loadNovelReaderSettings,
   onNovelReaderSettingsChanged,
+  resolvePaperBackdropHex,
+  resolvePaperThemeColorScheme,
   type NovelReaderSettings,
 } from "../store/novelReaderSettings"
 import { getNovelProgress, recordNovelProgress } from "../store/novelProgress"
@@ -54,11 +56,13 @@ import { recordNovelHistory } from "../store/history"
 import { useSeriesEpisodeNav, type SeriesEpisodeNavState } from "./SeriesEpisodePager"
 import { triggerHaptic } from "../platform/haptics"
 import {
+  buildTypographyPayload,
   getLocalImageDataUrl,
   registerNovelWebViewRelease,
-  resolveFontFamily,
+  renderNovelParagraphsHtml,
   resolveUploadedImageUrl,
   runAfterNovelWebViewRelease,
+  type NovelTypographyPayload,
 } from "./novelReaderShared"
 
 function isVirtualNode(v: unknown): v is VirtualNode {
@@ -180,6 +184,208 @@ const THEME_CSS_VARS = `
   }
 `
 
+function buildInitialPaperOverrideCss(tp: NovelTypographyPayload): string {
+  const layoutVars = `
+  :root {
+    --novel-letter-spacing-h: ${tp.letterSpacingH};
+    --novel-letter-spacing-v: ${tp.letterSpacingV};
+    --novel-paragraph-gap-h: ${tp.paragraphGapH};
+    --novel-paragraph-gap-v: ${tp.paragraphGapV};
+    --novel-empty-line-h: ${tp.emptyLineH};
+    --novel-empty-line-v: ${tp.emptyLineV};
+    --novel-side-padding-mobile: ${tp.sidePaddingMobile};
+    --novel-side-padding-wide: ${tp.sidePaddingWide};
+    --novel-content-max-width: ${tp.contentMaxWidth};
+    --novel-text-align: ${tp.textAlign};
+    --novel-strong-weight: ${tp.strongWeight};
+    --novel-chapter-soft-weight: ${tp.chapterSoftWeight};
+    --novel-chapter-classic-weight: ${tp.chapterClassicWeight};
+    --novel-chapter-strong-weight: ${tp.chapterStrongWeight};
+    --novel-header-title-weight: ${tp.headerTitleWeight};
+  }`
+  if (!tp.paperActive || !tp.paperVars) return layoutVars
+  const v = tp.paperVars
+  return `${layoutVars}
+  :root {
+    --bg-color: ${v.bg};
+    --text-color: ${v.text};
+    --secondary-text-color: ${v.secondary};
+    --divider-color: ${v.divider};
+    --accent-color: ${v.accent};
+    --card-bg: ${v.cardBg};
+    --card-border: ${v.cardBorder};
+    --glass-shadow: ${v.glassShadow};
+  }`
+}
+
+function buildPaperBgLayerCss(tp: NovelTypographyPayload): string {
+  const hasImage = tp.customBgActive && Boolean(tp.customBgDataUrl)
+  const bgImg = hasImage ? `url("${tp.customBgDataUrl}")` : "none"
+  const bgSize = tp.customBgFit === "repeat" ? "auto" : "cover"
+  const bgRepeat = tp.customBgFit === "repeat" ? "repeat" : "no-repeat"
+  const blurFilter = tp.customBgBlurPx > 0 ? `blur(${tp.customBgBlurPx}px)` : "none"
+  return `
+  .paper-bg-layer {
+    position: fixed;
+    top: -24px;
+    left: -24px;
+    right: -24px;
+    bottom: -24px;
+    z-index: -9998;
+    pointer-events: none;
+    background-image: ${bgImg};
+    background-size: ${bgSize};
+    background-repeat: ${bgRepeat};
+    background-position: center center;
+    filter: ${blurFilter};
+    -webkit-filter: ${blurFilter};
+    opacity: ${hasImage ? 1 : 0};
+    transition: opacity 0.25s ease;
+  }
+  .paper-bg-overlay {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100vw;
+    height: 100vh;
+    z-index: -9997;
+    pointer-events: none;
+    background: ${hasImage ? tp.customBgOverlayCss : "transparent"};
+    opacity: ${hasImage ? 1 : 0};
+    transition: background 0.2s ease, opacity 0.25s ease;
+  }`
+}
+
+function buildBodyDataAttrs(tp: NovelTypographyPayload): string {
+  return (
+    ` data-indent="${tp.indentMode}"` +
+    ` data-empty-lines="${tp.emptyLineMode}"` +
+    ` data-chapter-style="${tp.chapterStyle}"` +
+    ` data-paper-active="${tp.paperActive ? "1" : "0"}"`
+  )
+}
+
+function buildSharedAmbientAndTypographyJs(
+  isVertical: boolean,
+  initialCustomBgKey: string
+): string {
+  return `
+    window.__appliedCustomBgKey = ${JSON.stringify(initialCustomBgKey)};
+
+    window.updateAmbientBackground = function(bgCss, enabled) {
+      var layer = document.getElementById("ambient-bg-layer");
+      var paperActive = document.body && document.body.dataset && document.body.dataset.paperActive === "1";
+      if (!layer) return;
+      if (!paperActive && enabled && bgCss) {
+        layer.style.background = bgCss;
+        layer.style.opacity = "1";
+        document.documentElement.style.setProperty("background-color", "transparent", "important");
+        document.body.style.setProperty("background-color", "transparent", "important");
+      } else {
+        layer.style.opacity = "0";
+        var hasCustomImg = false;
+        var paperLayer = document.getElementById("paper-bg-layer");
+        if (paperLayer && paperLayer.style.opacity === "1") hasCustomImg = true;
+        var bgTarget = hasCustomImg ? "transparent" : "var(--bg-color)";
+        document.documentElement.style.setProperty("background-color", bgTarget, "important");
+        document.body.style.setProperty("background-color", bgTarget, "important");
+      }
+    };
+
+    window.applyTypography = function(config) {
+      if (!config) return;
+      var root = document.documentElement;
+      var target = ${isVertical ? 'document.querySelector(".vertical-container")' : "document.body"};
+      if (target) {
+        if (config.fontFamily) target.style.fontFamily = config.fontFamily;
+        if (config.fontSize) target.style.fontSize = config.fontSize + "px";
+        if (config.fontWeight) target.style.fontWeight = config.fontWeight;
+        if (config.lineHeight) target.style.lineHeight = config.lineHeight;
+      }
+      if (config.letterSpacingH) root.style.setProperty("--novel-letter-spacing-h", config.letterSpacingH);
+      if (config.letterSpacingV) root.style.setProperty("--novel-letter-spacing-v", config.letterSpacingV);
+      if (config.paragraphGapH) root.style.setProperty("--novel-paragraph-gap-h", config.paragraphGapH);
+      if (config.paragraphGapV) root.style.setProperty("--novel-paragraph-gap-v", config.paragraphGapV);
+      if (config.emptyLineH) root.style.setProperty("--novel-empty-line-h", config.emptyLineH);
+      if (config.emptyLineV) root.style.setProperty("--novel-empty-line-v", config.emptyLineV);
+      if (config.sidePaddingMobile) root.style.setProperty("--novel-side-padding-mobile", config.sidePaddingMobile);
+      if (config.sidePaddingWide) root.style.setProperty("--novel-side-padding-wide", config.sidePaddingWide);
+      if (config.contentMaxWidth) root.style.setProperty("--novel-content-max-width", config.contentMaxWidth);
+      if (config.textAlign) root.style.setProperty("--novel-text-align", config.textAlign);
+      if (config.strongWeight) root.style.setProperty("--novel-strong-weight", config.strongWeight);
+      if (config.chapterSoftWeight) root.style.setProperty("--novel-chapter-soft-weight", config.chapterSoftWeight);
+      if (config.chapterClassicWeight) root.style.setProperty("--novel-chapter-classic-weight", config.chapterClassicWeight);
+      if (config.chapterStrongWeight) root.style.setProperty("--novel-chapter-strong-weight", config.chapterStrongWeight);
+      if (config.headerTitleWeight) root.style.setProperty("--novel-header-title-weight", config.headerTitleWeight);
+
+      if (document.body && document.body.dataset) {
+        if (config.indentMode) document.body.dataset.indent = config.indentMode;
+        if (config.emptyLineMode) document.body.dataset.emptyLines = config.emptyLineMode;
+        if (config.chapterStyle) document.body.dataset.chapterStyle = config.chapterStyle;
+        document.body.dataset.paperActive = config.paperActive ? "1" : "0";
+      }
+
+      var paperVarKeys = [
+        ["--bg-color", "bg"],
+        ["--text-color", "text"],
+        ["--secondary-text-color", "secondary"],
+        ["--divider-color", "divider"],
+        ["--accent-color", "accent"],
+        ["--card-bg", "cardBg"],
+        ["--card-border", "cardBorder"],
+        ["--glass-shadow", "glassShadow"]
+      ];
+      if (config.paperActive && config.paperVars) {
+        for (var i = 0; i < paperVarKeys.length; i++) {
+          root.style.setProperty(paperVarKeys[i][0], config.paperVars[paperVarKeys[i][1]]);
+        }
+        var amb = document.getElementById("ambient-bg-layer");
+        if (amb) amb.style.opacity = "0";
+      } else {
+        for (var j = 0; j < paperVarKeys.length; j++) {
+          root.style.removeProperty(paperVarKeys[j][0]);
+        }
+      }
+
+      var paperLayer = document.getElementById("paper-bg-layer");
+      var paperOverlay = document.getElementById("paper-bg-overlay");
+      if (paperLayer && paperOverlay) {
+        if (config.customBgActive) {
+          if (typeof config.customBgDataUrl === "string" && config.customBgDataUrl.length > 0) {
+            paperLayer.style.backgroundImage = 'url("' + config.customBgDataUrl + '")';
+            window.__appliedCustomBgKey = config.customBgKey || "";
+          } else if (config.customBgDataUrl === null) {
+            paperLayer.style.backgroundImage = "none";
+            window.__appliedCustomBgKey = "";
+          }
+          var hasImg = paperLayer.style.backgroundImage && paperLayer.style.backgroundImage !== "none";
+          paperLayer.style.backgroundSize = config.customBgFit === "repeat" ? "auto" : "cover";
+          paperLayer.style.backgroundRepeat = config.customBgFit === "repeat" ? "repeat" : "no-repeat";
+          var blurVal = (config.customBgBlurPx && config.customBgBlurPx > 0) ? ("blur(" + config.customBgBlurPx + "px)") : "none";
+          paperLayer.style.filter = blurVal;
+          paperLayer.style.webkitFilter = blurVal;
+          paperLayer.style.opacity = hasImg ? "1" : "0";
+          paperOverlay.style.background = hasImg ? (config.customBgOverlayCss || "transparent") : "transparent";
+          paperOverlay.style.opacity = hasImg ? "1" : "0";
+          if (hasImg) {
+            document.documentElement.style.setProperty("background-color", "transparent", "important");
+            document.body.style.setProperty("background-color", "transparent", "important");
+          } else {
+            document.documentElement.style.setProperty("background-color", "var(--bg-color)", "important");
+            document.body.style.setProperty("background-color", "var(--bg-color)", "important");
+          }
+        } else {
+          paperLayer.style.opacity = "0";
+          paperOverlay.style.opacity = "0";
+          if (config.paperActive) {
+            document.documentElement.style.setProperty("background-color", "var(--bg-color)", "important");
+            document.body.style.setProperty("background-color", "var(--bg-color)", "important");
+          }
+        }
+      }
+    };`
+}
+
 interface BuildHtmlOptions {
   chunks: NovelChunkItem[]
   settings: NovelReaderSettings
@@ -236,6 +442,9 @@ export function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string 
     extraJs,
     seriesNavTint,
   } = options
+  const tp = buildTypographyPayload(settings, { includeCustomBgDataUrl: true })
+  const effectiveAmbientActive = Boolean(ambientActive && !tp.paperActive)
+  const hasCustomBgImage = tp.customBgActive && Boolean(tp.customBgDataUrl)
   const ambientBgCss = propBgCss || "transparent"
   const seriesNavTintCss = seriesNavTint || "var(--accent-color)"
   const seriesNavIconTint = seriesNavTint || "systemBlue"
@@ -243,21 +452,9 @@ export function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string 
   const jumpIconUrl = getSymbolDataUrl("doc.text", seriesNavIconTint)
   const inlineRenderer = renderInline ?? formatPixivRubyToHtml
 
-  const fontFamily = resolveFontFamily(settings)
-  const weightMap: Record<string, string> = {
-    ultraLight: "100",
-    thin: "200",
-    light: "300",
-    regular: "400",
-    medium: "500",
-    semibold: "600",
-    bold: "700",
-    heavy: "800",
-    black: "900",
-  }
-  const fontWeight = weightMap[settings.fontWeight] || "400"
-  const lineSpacing = calculateLineSpacing(settings.fontSize, settings.lineSpacingLevel)
-  const lineHeight = ((settings.fontSize + lineSpacing) / settings.fontSize).toFixed(2)
+  const fontFamily = tp.fontFamily
+  const fontWeight = tp.fontWeight
+  const lineHeight = tp.lineHeight
 
   const bodyParts: string[] = []
   let currentPage = 1
@@ -324,18 +521,9 @@ export function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string 
         </div>`
       )
     } else if (chunk.type === "text") {
-      const paragraphs = (chunk.text || "").split("\n")
-      const pParts: string[] = []
-      for (const p of paragraphs) {
-        if (p.replace(/[\s\u3000]/g, "").length === 0) {
-          pParts.push('<div class="empty-line"></div>')
-        } else {
-          pParts.push(`<p class="paragraph">${inlineRenderer(p)}</p>`)
-        }
-      }
       bodyParts.push(
         `<div id="${chunk.id}" class="novel-chunk text-chunk-block" data-page="${currentPage}" data-chunk-id="${chunk.id}">
-          ${pParts.join("\n")}
+          ${renderNovelParagraphsHtml(chunk.text || "", inlineRenderer, false)}
         </div>`
       )
     }
@@ -389,6 +577,7 @@ export function buildHorizontalImmersiveHtml(options: BuildHtmlOptions): string 
 <meta name="color-scheme" content="light dark">
 <style>
 ${THEME_CSS_VARS}
+${buildInitialPaperOverrideCss(tp)}
   * {
     box-sizing: border-box;
     -webkit-touch-callout: default;
@@ -402,18 +591,19 @@ ${THEME_CSS_VARS}
     z-index: -9999;
     pointer-events: none;
     background: ${ambientBgCss};
-    opacity: ${ambientActive ? 1 : 0};
+    opacity: ${effectiveAmbientActive ? 1 : 0};
     transition: background 0.4s ease, opacity 0.4s ease;
   }
+${buildPaperBgLayerCss(tp)}
   html {
-    background: ${ambientActive ? "transparent !important" : "var(--bg-color)"};
+    background: ${effectiveAmbientActive || hasCustomBgImage ? "transparent !important" : "var(--bg-color)"};
     margin: 0;
     padding: 0;
   }
   body {
     margin: 0;
     padding: 0;
-    background: ${ambientActive ? "transparent !important" : "var(--bg-color)"};
+    background: ${effectiveAmbientActive || hasCustomBgImage ? "transparent !important" : "var(--bg-color)"};
     color: var(--text-color);
     -webkit-text-size-adjust: 100%;
     -webkit-user-select: text;
@@ -425,30 +615,35 @@ ${THEME_CSS_VARS}
     font-size: ${settings.fontSize}px;
     font-weight: ${fontWeight};
     line-height: ${lineHeight};
-    letter-spacing: 0.03em;
+    letter-spacing: var(--novel-letter-spacing-h, 0.03em);
+    hanging-punctuation: allow-end last;
+    text-autospace: normal;
   }
 
   .immersive-content-wrapper {
     width: 100%;
+    max-width: var(--novel-content-max-width, none);
+    margin-left: auto;
+    margin-right: auto;
     box-sizing: border-box;
     padding-top: 68px;
     padding-bottom: 100px;
-    padding-left: max(24px, env(safe-area-inset-left));
-    padding-right: max(24px, env(safe-area-inset-right));
+    padding-left: max(var(--novel-side-padding-wide, 24px), env(safe-area-inset-left));
+    padding-right: max(var(--novel-side-padding-wide, 24px), env(safe-area-inset-right));
   }
 
   @media (max-width: 480px) {
     .immersive-content-wrapper {
       padding-top: 64px;
       padding-bottom: 90px;
-      padding-left: max(18px, env(safe-area-inset-left));
-      padding-right: max(18px, env(safe-area-inset-right));
+      padding-left: max(var(--novel-side-padding-mobile, 18px), env(safe-area-inset-left));
+      padding-right: max(var(--novel-side-padding-mobile, 18px), env(safe-area-inset-right));
     }
   }
 
   .novel-header-title {
     font-size: 1.45em;
-    font-weight: 700;
+    font-weight: var(--novel-header-title-weight, 700);
     margin-bottom: 32px;
     color: var(--text-color);
     line-height: 1.35;
@@ -457,21 +652,34 @@ ${THEME_CSS_VARS}
   }
 
   .paragraph {
-    margin: 0 0 1.15em 0;
+    margin: 0 0 var(--novel-paragraph-gap-h, 1.15em) 0;
     word-wrap: break-word;
     word-break: break-word;
-    text-align: justify;
+    text-align: var(--novel-text-align, justify);
     line-break: strict;
+    hanging-punctuation: allow-end last;
+  }
+  body[data-indent="one"] .paragraph:not([data-has-indent="1"]) {
+    text-indent: 1em;
+  }
+  body[data-indent="two"] .paragraph:not([data-has-indent="1"]) {
+    text-indent: 2em;
+  }
+  body[data-indent="four"] .paragraph:not([data-has-indent="1"]) {
+    text-indent: 4em;
   }
   .empty-line {
-    height: 1.1em;
+    height: var(--novel-empty-line-h, 1.1em);
+  }
+  body[data-empty-lines="collapse"] .empty-line-extra {
+    display: none;
   }
 
   .chapter-block {
     margin: 40px 0 24px 0;
     padding: 12px 16px;
     border-left: 4px solid var(--accent-color);
-    background: rgba(0, 122, 255, 0.04);
+    background: color-mix(in srgb, var(--accent-color) 6%, transparent);
     border-radius: 0 8px 8px 0;
   }
   .chapter-tag {
@@ -484,8 +692,44 @@ ${THEME_CSS_VARS}
   .chapter-title {
     margin: 0;
     font-size: 1.28em;
-    font-weight: 700;
+    font-weight: var(--novel-chapter-classic-weight, 700);
     color: var(--text-color);
+  }
+  .chapter-title strong {
+    font-weight: var(--novel-chapter-strong-weight, 800);
+  }
+  /* 章节样式：典雅居中 */
+  body[data-chapter-style="centered"] .chapter-block {
+    margin: 44px 0 28px 0;
+    padding: 8px;
+    border-left: none;
+    background: transparent;
+    border-radius: 0;
+    text-align: center;
+  }
+  body[data-chapter-style="centered"] .chapter-tag {
+    display: none;
+  }
+  body[data-chapter-style="centered"] .chapter-title {
+    font-size: 1.26em;
+    font-weight: var(--novel-chapter-soft-weight, 600);
+    letter-spacing: 0.06em;
+  }
+  /* 章节样式：极简留白 */
+  body[data-chapter-style="minimal"] .chapter-block {
+    margin: 40px 0 20px 0;
+    padding: 0 0 10px 0;
+    border-left: none;
+    background: transparent;
+    border-radius: 0;
+    border-bottom: 1px solid var(--divider-color);
+  }
+  body[data-chapter-style="minimal"] .chapter-tag {
+    display: none;
+  }
+  body[data-chapter-style="minimal"] .chapter-title {
+    font-size: 1.24em;
+    font-weight: var(--novel-chapter-soft-weight, 600);
   }
 
   .page-divider {
@@ -598,7 +842,7 @@ ${THEME_CSS_VARS}
     text-decoration: underline;
   }
   /* pixiv 行内样式：WebView 化之后才具备渲染能力（官方仅 b / i / emphasismark） */
-  strong { font-weight: 600; }
+  strong { font-weight: var(--novel-strong-weight, 600); }
   em { font-style: italic; }
   /* 着重号：符号由标记自带（--em-mark），横排简体中文画在字下方 */
   .novel-emphasis {
@@ -703,8 +947,10 @@ ${THEME_CSS_VARS}
 ${extraCss ?? ""}
 </style>
 </head>
-<body>
+<body${buildBodyDataAttrs(tp)}>
   <div id="ambient-bg-layer" class="ambient-bg-layer"></div>
+  <div id="paper-bg-layer" class="paper-bg-layer"></div>
+  <div id="paper-bg-overlay" class="paper-bg-overlay"></div>
   <div class="immersive-content-wrapper"${contentPaddingStyle(topPadding, bottomPadding)}>
     <div id="novel-top-anchor" class="novel-chunk" data-page="1" data-chunk-id="novel-top-anchor"></div>
     ${headerHtml !== undefined ? headerHtml : `<h1 class="novel-header-title">${escapeHtml(title)}</h1>`}
@@ -716,38 +962,7 @@ ${extraCss ?? ""}
   <script>
     var targetChunkId = ${safeInitialChunk};
     var targetPage = ${safeInitialPage};
-
-    window.updateAmbientBackground = function(bgCss, enabled) {
-      var layer = document.getElementById("ambient-bg-layer");
-      if (layer) {
-        if (enabled && bgCss) {
-          layer.style.background = bgCss;
-          layer.style.opacity = "1";
-          document.documentElement.style.setProperty("background-color", "transparent", "important");
-          document.body.style.setProperty("background-color", "transparent", "important");
-        } else {
-          layer.style.opacity = "0";
-          document.documentElement.style.setProperty("background-color", "var(--bg-color)", "important");
-          document.body.style.setProperty("background-color", "var(--bg-color)", "important");
-        }
-      }
-    };
-
-    window.applyTypography = function(config) {
-      if (!config) return;
-      if (config.fontFamily) {
-        document.body.style.fontFamily = config.fontFamily;
-      }
-      if (config.fontSize) {
-        document.body.style.fontSize = config.fontSize + "px";
-      }
-      if (config.fontWeight) {
-        document.body.style.fontWeight = config.fontWeight;
-      }
-      if (config.lineHeight) {
-        document.body.style.lineHeight = config.lineHeight;
-      }
-    };
+${buildSharedAmbientAndTypographyJs(false, hasCustomBgImage ? tp.customBgKey : "")}
 
     function handleOpenIllust(illustId) {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.openIllust) {
@@ -1182,6 +1397,9 @@ export function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
     extraJs,
     seriesNavTint,
   } = options
+  const tp = buildTypographyPayload(settings, { includeCustomBgDataUrl: true })
+  const effectiveAmbientActive = Boolean(ambientActive && !tp.paperActive)
+  const hasCustomBgImage = tp.customBgActive && Boolean(tp.customBgDataUrl)
   const ambientBgCss = propBgCss || "transparent"
   const seriesNavTintCss = seriesNavTint || "var(--accent-color)"
   const seriesNavIconTint = seriesNavTint || "systemBlue"
@@ -1189,21 +1407,9 @@ export function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
   const jumpIconUrl = getSymbolDataUrl("doc.text", seriesNavIconTint)
   const inlineRenderer = renderInline ?? formatPixivRubyToHtml
 
-  const fontFamily = resolveFontFamily(settings)
-  const weightMap: Record<string, string> = {
-    ultraLight: "100",
-    thin: "200",
-    light: "300",
-    regular: "400",
-    medium: "500",
-    semibold: "600",
-    bold: "700",
-    heavy: "800",
-    black: "900",
-  }
-  const fontWeight = weightMap[settings.fontWeight] || "400"
-  const lineSpacing = calculateLineSpacing(settings.fontSize, settings.lineSpacingLevel)
-  const lineHeight = ((settings.fontSize + lineSpacing) / settings.fontSize).toFixed(2)
+  const fontFamily = tp.fontFamily
+  const fontWeight = tp.fontWeight
+  const lineHeight = tp.lineHeight
 
   const bodyParts: string[] = []
   let currentPage = 1
@@ -1270,18 +1476,9 @@ export function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
         </div>`
       )
     } else if (chunk.type === "text") {
-      const paragraphs = (chunk.text || "").split("\n")
-      const pParts: string[] = []
-      for (const p of paragraphs) {
-        if (p.replace(/[\s\u3000]/g, "").length === 0) {
-          pParts.push('<div class="empty-line"></div>')
-        } else {
-          pParts.push(`<p class="paragraph">${inlineRenderer(p)}</p>`)
-        }
-      }
       bodyParts.push(
         `<div id="${chunk.id}" class="novel-chunk text-chunk-block" data-page="${currentPage}" data-chunk-id="${chunk.id}">
-          ${pParts.join("\n")}
+          ${renderNovelParagraphsHtml(chunk.text || "", inlineRenderer, true)}
         </div>`
       )
     }
@@ -1343,6 +1540,7 @@ export function buildVerticalImmersiveHtml(options: BuildHtmlOptions): string {
 <meta name="color-scheme" content="light dark">
 <style>
 ${THEME_CSS_VARS}
+${buildInitialPaperOverrideCss(tp)}
   * {
     box-sizing: border-box;
     -webkit-touch-callout: default;
@@ -1356,16 +1554,17 @@ ${THEME_CSS_VARS}
     z-index: -9999;
     pointer-events: none;
     background: ${ambientBgCss};
-    opacity: ${ambientActive ? 1 : 0};
+    opacity: ${effectiveAmbientActive ? 1 : 0};
     transition: background 0.4s ease, opacity 0.4s ease;
   }
+${buildPaperBgLayerCss(tp)}
   html, body {
     margin: 0;
     padding: 0;
     width: 100%;
     height: 100%;
     overflow: hidden;
-    background: ${ambientActive ? "transparent !important" : "var(--bg-color)"};
+    background: ${effectiveAmbientActive || hasCustomBgImage ? "transparent !important" : "var(--bg-color)"};
     color: var(--text-color);
     -webkit-text-size-adjust: 100%;
     -webkit-user-select: text;
@@ -1379,8 +1578,8 @@ ${THEME_CSS_VARS}
     box-sizing: border-box;
     padding-top: ${verticalPaddingPx(topPadding, 76)};
     padding-bottom: ${verticalPaddingPx(options.verticalBottomPadding ?? bottomPadding, 64)};
-    padding-left: max(24px, env(safe-area-inset-left));
-    padding-right: max(24px, env(safe-area-inset-right));
+    padding-left: max(var(--novel-side-padding-wide, 24px), env(safe-area-inset-left));
+    padding-right: max(var(--novel-side-padding-wide, 24px), env(safe-area-inset-right));
     overflow-x: auto;
     overflow-y: hidden;
     -webkit-overflow-scrolling: touch;
@@ -1393,7 +1592,9 @@ ${THEME_CSS_VARS}
     font-size: ${settings.fontSize}px;
     font-weight: ${fontWeight};
     line-height: ${lineHeight};
-    letter-spacing: 0.06em;
+    letter-spacing: var(--novel-letter-spacing-v, 0.06em);
+    hanging-punctuation: allow-end last;
+    text-autospace: normal;
     display: inline-block;
   }
 
@@ -1406,7 +1607,7 @@ ${THEME_CSS_VARS}
 
   .vertical-header-title {
     font-size: 1.4em;
-    font-weight: 700;
+    font-weight: var(--novel-header-title-weight, 700);
     color: var(--text-color);
     line-height: 1.4;
     margin: 0;
@@ -1422,15 +1623,32 @@ ${THEME_CSS_VARS}
   }
 
   .paragraph {
-    margin: 0 10px;
+    margin: 0 var(--novel-paragraph-gap-v, 10px);
     white-space: pre-wrap;
     line-break: strict;
     word-break: break-all;
+    hanging-punctuation: allow-end last;
+  }
+  body[data-indent="one"] .paragraph:not([data-has-indent="1"]) {
+    text-indent: 1em;
+  }
+  body[data-indent="two"] .paragraph:not([data-has-indent="1"]) {
+    text-indent: 2em;
+  }
+  body[data-indent="four"] .paragraph:not([data-has-indent="1"]) {
+    text-indent: 4em;
+  }
+  .tcy {
+    -webkit-text-combine: horizontal;
+    text-combine-upright: all;
   }
   .empty-line {
-    width: 14px;
+    width: var(--novel-empty-line-v, 14px);
     height: 100%;
     display: inline-block;
+  }
+  body[data-empty-lines="collapse"] .empty-line-extra {
+    display: none;
   }
 
   .chapter-block {
@@ -1451,8 +1669,39 @@ ${THEME_CSS_VARS}
   .chapter-title {
     margin: 0;
     font-size: 1.25em;
-    font-weight: bold;
+    font-weight: var(--novel-chapter-classic-weight, 700);
     color: var(--text-color);
+  }
+  .chapter-title strong {
+    font-weight: var(--novel-chapter-strong-weight, 800);
+  }
+  /* 竖排章节样式：典雅居中 */
+  body[data-chapter-style="centered"] .chapter-block {
+    margin: 0 36px;
+    border-left: none;
+    padding: 0 8px;
+    text-align: center;
+  }
+  body[data-chapter-style="centered"] .chapter-tag {
+    display: none;
+  }
+  body[data-chapter-style="centered"] .chapter-title {
+    font-size: 1.24em;
+    font-weight: var(--novel-chapter-soft-weight, 600);
+    letter-spacing: 0.08em;
+  }
+  /* 竖排章节样式：极简留白 */
+  body[data-chapter-style="minimal"] .chapter-block {
+    margin: 0 30px;
+    border-left: none;
+    padding-left: 0;
+  }
+  body[data-chapter-style="minimal"] .chapter-tag {
+    display: none;
+  }
+  body[data-chapter-style="minimal"] .chapter-title {
+    font-size: 1.22em;
+    font-weight: var(--novel-chapter-soft-weight, 600);
   }
 
   .page-divider {
@@ -1585,7 +1834,7 @@ ${THEME_CSS_VARS}
     text-decoration: underline;
   }
   /* pixiv 行内样式：WebView 化之后才具备渲染能力（官方仅 b / i / emphasismark） */
-  strong { font-weight: 600; }
+  strong { font-weight: var(--novel-strong-weight, 600); }
   em { font-style: italic; }
   /* 竖排时着重号画在字右侧 */
   .novel-emphasis {
@@ -1716,8 +1965,10 @@ ${THEME_CSS_VARS}
 ${extraCss ?? ""}
 </style>
 </head>
-<body>
+<body${buildBodyDataAttrs(tp)}>
   <div id="ambient-bg-layer" class="ambient-bg-layer"></div>
+  <div id="paper-bg-layer" class="paper-bg-layer"></div>
+  <div id="paper-bg-overlay" class="paper-bg-overlay"></div>
   <div class="vertical-container">
     <div id="novel-top-anchor" class="novel-chunk" data-page="1" data-chunk-id="novel-top-anchor" style="width: 1px; height: 100%; display: inline-block; visibility: hidden;"></div>
     ${headerHtml !== undefined ? headerHtml : `<div class="vertical-title-section"><h1 class="vertical-header-title">${escapeHtml(title)}</h1></div>`}
@@ -1729,32 +1980,7 @@ ${extraCss ?? ""}
   <script>
     var targetChunkId = ${safeInitialChunk};
     var targetPage = ${safeInitialPage};
-
-    window.updateAmbientBackground = function(bgCss, enabled) {
-      var layer = document.getElementById("ambient-bg-layer");
-      if (layer) {
-        if (enabled && bgCss) {
-          layer.style.background = bgCss;
-          layer.style.opacity = "1";
-          document.documentElement.style.setProperty("background-color", "transparent", "important");
-          document.body.style.setProperty("background-color", "transparent", "important");
-        } else {
-          layer.style.opacity = "0";
-          document.documentElement.style.setProperty("background-color", "var(--bg-color)", "important");
-          document.body.style.setProperty("background-color", "var(--bg-color)", "important");
-        }
-      }
-    };
-
-    window.applyTypography = function(config) {
-      if (!config) return;
-      var container = document.querySelector(".vertical-container");
-      if (!container) return;
-      if (config.fontFamily) container.style.fontFamily = config.fontFamily;
-      if (config.fontSize) container.style.fontSize = config.fontSize + "px";
-      if (config.fontWeight) container.style.fontWeight = config.fontWeight;
-      if (config.lineHeight) container.style.lineHeight = config.lineHeight;
-    };
+${buildSharedAmbientAndTypographyJs(true, hasCustomBgImage ? tp.customBgKey : "")}
 
     function handleOpenIllust(illustId) {
       if (window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.openIllust) {
@@ -2111,7 +2337,9 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
   const [switchingEpisode, setSwitchingEpisode] = useState(false)
   const [switchHint, setSwitchHint] = useState<string | null>(null)
 
-  // 接入小说正文同款沉浸光感（设置值与状态跟随“对小说正文页启用”）
+  const [settings, setSettings] = useState<NovelReaderSettings>(() => loadNovelReaderSettings())
+
+  // 接入小说正文同款沉浸光感（启用纸面主题时彻底关闭环境光）
   const {
     ambientEnabled,
     ambientBackground,
@@ -2119,14 +2347,19 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
     ambientAlgorithm,
   } = useNovelExperimentalAmbientPalette(activeCoverUrl)
   const isDark = useEffectiveIsDark()
-  const ambientActive = ambientEnabled && (!!ambientBackground || !!ambientPalette)
+  const paperDisablesAmbient = isPaperThemeDisablingAmbient(settings)
+  const paperBackdropHex = resolvePaperBackdropHex(settings)
+  const paperColorScheme = resolvePaperThemeColorScheme(settings)
+  const effectiveIsDark = paperColorScheme ? paperColorScheme === "dark" : isDark
+  const ambientActive =
+    !paperDisablesAmbient && ambientEnabled && (!!ambientBackground || !!ambientPalette)
   const ambientBgCss = generateAmbientBackgroundCss(ambientPalette, ambientAlgorithm, isDark)
 
-  const [settings, setSettings] = useState<NovelReaderSettings>(() => loadNovelReaderSettings())
   const [controlsVisible, setControlsVisible] = useState(true)
   const [showTypography, setShowTypography] = useState(false)
   const [currentPage, setCurrentPage] = useState(propCurrentPage)
   const [markerBusy, setMarkerBusy] = useState(false)
+  const sentCustomBgKeyRef = useRef<string>("")
 
   // 当父组件 textEmbeddedImages 或 coverUrl 异步就绪时同步更新
   useEffect(() => {
@@ -2503,6 +2736,10 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
       ambientBgCss,
       seriesNavTint: appCustomTintHex(),
     })
+    sentCustomBgKeyRef.current =
+      settings.paperTheme === "custom_image" && settings.customBgFileName
+        ? `${settings.customBgFileName}|${settings.customBgVersion}`
+        : ""
 
     const load = () => {
       void (async () => {
@@ -2554,36 +2791,27 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
     void ctrl.evaluateJavaScript(script).catch(() => {})
   }, [nav])
 
-  // 版式变更即时生效（字体、字号、字重、行高热更新）
+  // 版式变更即时生效（字体、字号、字重、行高、段落、纸面主题与自定义背景图热更新）
   useEffect(() => {
     const ctrl = controllerRef.current
     if (!ctrl) return
 
-    const fontFamily = resolveFontFamily(settings)
-    const weightMap: Record<string, string> = {
-      ultraLight: "100",
-      thin: "200",
-      light: "300",
-      regular: "400",
-      medium: "500",
-      semibold: "600",
-      bold: "700",
-      heavy: "800",
-      black: "900",
+    const desiredKey =
+      settings.paperTheme === "custom_image" && settings.customBgFileName
+        ? `${settings.customBgFileName}|${settings.customBgVersion}`
+        : ""
+    const needBgDataUrl = desiredKey !== sentCustomBgKeyRef.current
+    const payload = buildTypographyPayload(settings, {
+      includeCustomBgDataUrl: needBgDataUrl,
+    })
+    if (needBgDataUrl) {
+      sentCustomBgKeyRef.current = desiredKey
     }
-    const fontWeight = weightMap[settings.fontWeight] || "400"
-    const lineSpacing = calculateLineSpacing(settings.fontSize, settings.lineSpacingLevel)
-    const lineHeight = ((settings.fontSize + lineSpacing) / settings.fontSize).toFixed(2)
 
-    const script = `if (window.applyTypography) { window.applyTypography(${JSON.stringify({
-      fontFamily,
-      fontSize: settings.fontSize,
-      fontWeight,
-      lineHeight,
-    })}); }`
-
+    const script = `if (window.applyTypography) { window.applyTypography(${JSON.stringify(payload)}); }`
     void ctrl.evaluateJavaScript(script).catch(() => {})
-  }, [settings])
+    syncAmbient()
+  }, [settings, syncAmbient])
 
   // 异步加载正文插图
   useEffect(() => {
@@ -2658,9 +2886,9 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
     <NavigationStack tint={appCustomTint()}>
       <ZStack
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-        background="systemBackground"
-        preferredColorScheme={isDark ? "dark" : "light"}
-        environments={{ colorScheme: isDark ? "dark" : "light" }}
+        background={(paperBackdropHex ?? "systemBackground") as Color}
+        preferredColorScheme={effectiveIsDark ? "dark" : "light"}
+        environments={{ colorScheme: effectiveIsDark ? "dark" : "light" }}
         navigationBarVisibility="hidden"
         statusBarHidden={!controlsVisible}
         toolbarVisibility={{
@@ -2669,8 +2897,10 @@ export function NovelImmersiveReaderView(props: NovelImmersiveReaderViewProps) {
         }}
         ignoresSafeArea={true}
       >
-      {/* 0. 沉浸式环境光大画布（与小说正文页同款，整屏铺满） */}
-      {isVirtualNode(ambientBackground) ? (
+      {/* 0. 沉浸式环境光大画布（启用纸面主题时隐藏，改由纸面底色兜底） */}
+      {paperDisablesAmbient ? (
+        <Rectangle fill={(paperBackdropHex ?? "systemBackground") as Color} ignoresSafeArea={true} />
+      ) : isVirtualNode(ambientBackground) ? (
         ambientBackground
       ) : (
         <Rectangle fill={ambientBackground ?? "clear"} ignoresSafeArea={true} />

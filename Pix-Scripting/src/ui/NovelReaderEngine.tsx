@@ -9,7 +9,7 @@ import {
 import { useEffectiveIsDark } from "./Hooks"
 import { generateAmbientBackgroundCss } from "./ambient"
 import {
-  calculateLineSpacing,
+  isPaperThemeDisablingAmbient,
   loadNovelReaderSettings,
   onNovelReaderSettingsChanged,
   type NovelReaderSettings,
@@ -33,9 +33,9 @@ import { recordNovelProgress } from "../store/novelProgress"
 import { useSeriesEpisodeNav } from "./SeriesEpisodePager"
 import { buildImmersiveHtml } from "./NovelImmersiveReader"
 import {
+  buildTypographyPayload,
   getLocalImageDataUrl,
   registerNovelWebViewRelease,
-  resolveFontFamily,
   resolveUploadedImageUrl,
   runAfterNovelWebViewRelease,
 } from "./novelReaderShared"
@@ -143,12 +143,15 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
   })
 
   const isDark = useEffectiveIsDark()
+  const paperDisablesAmbient = isPaperThemeDisablingAmbient(settings)
   const ambientBgCss = generateAmbientBackgroundCss(
     ambientPalette,
     ambientAlgorithm ?? "geminiA",
     isDark
   )
-  const ambientActive = ambientEnabled && (!!ambientBgCss || !!ambientPalette)
+  const ambientActive =
+    !paperDisablesAmbient && ambientEnabled && (!!ambientBgCss || !!ambientPalette)
+  const sentCustomBgKeyRef = useRef<string>("")
 
   // 回调全部走 ref，避免消息处理器随渲染重建
   const onProgressChangeRef = useRef(onProgressChange)
@@ -423,6 +426,10 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
       verticalBottomPadding: verticalBottomPadding ?? bottomPadding,
       seriesNavTint: appCustomTintHex(),
     })
+    sentCustomBgKeyRef.current =
+      settings.paperTheme === "custom_image" && settings.customBgFileName
+        ? `${settings.customBgFileName}|${settings.customBgVersion}`
+        : ""
 
     const load = () => {
       void (async () => {
@@ -457,46 +464,32 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
     onReadyRef.current?.(total, getNovelChapters(chunks))
   }, [chunks])
 
-  // 版式热更新（字体、字号、字重、行高），不重载文档
+  // 版式热更新（字体、字号、字重、行高、段落、纸面主题与自定义背景图），不重载文档
   useEffect(() => {
     const ctrl = controllerRef.current
     if (!ctrl) return
 
-    const fontFamily = resolveFontFamily(settings)
-    const weightMap: Record<string, string> = {
-      ultraLight: "100",
-      thin: "200",
-      light: "300",
-      regular: "400",
-      medium: "500",
-      semibold: "600",
-      bold: "700",
-      heavy: "800",
-      black: "900",
+    const desiredKey =
+      settings.paperTheme === "custom_image" && settings.customBgFileName
+        ? `${settings.customBgFileName}|${settings.customBgVersion}`
+        : ""
+    const needBgDataUrl = desiredKey !== sentCustomBgKeyRef.current
+    const payload = buildTypographyPayload(settings, {
+      includeCustomBgDataUrl: needBgDataUrl,
+    })
+    if (needBgDataUrl) {
+      sentCustomBgKeyRef.current = desiredKey
     }
-    const fontWeight = weightMap[settings.fontWeight] || "400"
-    const lineSpacing = calculateLineSpacing(
-      settings.fontSize,
-      settings.lineSpacingLevel
-    )
-    const lineHeight = (
-      (settings.fontSize + lineSpacing) /
-      settings.fontSize
-    ).toFixed(2)
 
     const script = `
       if (window.applyTypography) {
-        window.applyTypography(${JSON.stringify({
-          fontFamily,
-          fontSize: settings.fontSize,
-          fontWeight,
-          lineHeight,
-        })});
+        window.applyTypography(${JSON.stringify(payload)});
       }
       if (window.__novelAlign) window.__novelAlign();
     `
     void ctrl.evaluateJavaScript(script).catch(() => {})
-  }, [settings])
+    syncAmbient()
+  }, [settings, syncAmbient])
 
   // 环境光热更新
   useEffect(() => {
