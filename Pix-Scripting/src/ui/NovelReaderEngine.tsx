@@ -5,9 +5,9 @@ import {
   useRef,
   useState,
   WebView,
+  ZStack,
 } from "scripting"
 import { useEffectiveIsDark } from "./Hooks"
-import { generateAmbientBackgroundCss } from "./ambient"
 import {
   isPaperThemeDisablingAmbient,
   loadNovelReaderSettings,
@@ -27,7 +27,7 @@ import { imageUrlOf, loadImage } from "../image/imageLoader"
 import { session } from "../api/session"
 import { illustrationDetail } from "../api/pixiv"
 import { requestPixivRoute } from "../store/routeNavigation"
-import { presentExternalURL, routeForDescriptionLink } from "./components"
+import { LoadingView, presentExternalURL, routeForDescriptionLink } from "./components"
 import { appCustomTintHex } from "./components/glass"
 import { recordNovelProgress } from "../store/novelProgress"
 import { useSeriesEpisodeNav } from "./SeriesEpisodePager"
@@ -146,13 +146,11 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
 
   const isDark = useEffectiveIsDark()
   const paperDisablesAmbient = isPaperThemeDisablingAmbient(settings)
-  const ambientBgCss = generateAmbientBackgroundCss(
-    ambientPalette,
-    ambientAlgorithm ?? "geminiA",
-    isDark
-  )
-  const ambientActive =
-    !paperDisablesAmbient && ambientEnabled && (!!ambientBgCss || !!ambientPalette)
+  // WebView 已启用透明合成（isOpaque: false + 透明底色），开启环境光时直接透出底层
+  // NovelDetail 的原生 SwiftUI 环境光，彻底消除「加载页原生环境光 → 正文静态 CSS 环境光」
+  // 切换色差闪烁，且保留动态流光效果。
+  const ambientActive = !paperDisablesAmbient && ambientEnabled && Boolean(ambientPalette)
+  const ambientBgCss = ambientActive ? "transparent" : ""
   const sentCustomBgKeyRef = useRef<string>("")
 
   // 回调全部走 ref，避免消息处理器随渲染重建
@@ -170,9 +168,32 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
 
   const controllerRef = useRef<any>(null)
   if (!controllerRef.current) {
-    controllerRef.current = new WebViewController()
+    controllerRef.current = new WebViewController({
+      suppressesIncrementalRendering: true,
+      settings: {
+        isOpaque: false,
+        backgroundColor: "rgba(0,0,0,0)",
+        underPageBackgroundColor: "rgba(0,0,0,0)",
+      },
+    })
   }
   const controller = controllerRef.current
+
+  // 首帧就绪门控：仅在首次装载完成并落位到目标阅读进度后揭开 WebView，
+  // 避免首帧出现空白 / 白板或先闪现文首再跳到历史进度；就绪后永久保持可见（切 Tab 不回退）。
+  const [firstFrameReady, setFirstFrameReady] = useState(false)
+  const firstFrameReadyRef = useRef(false)
+  const firstFrameFallbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const markFirstFrameReady = useCallback(() => {
+    if (firstFrameFallbackTimerRef.current != null) {
+      clearTimeout(firstFrameFallbackTimerRef.current)
+      firstFrameFallbackTimerRef.current = null
+    }
+    if (!firstFrameReadyRef.current) {
+      firstFrameReadyRef.current = true
+      setFirstFrameReady(true)
+    }
+  }, [])
 
   // 图片缓存
   const [imageCache, setImageCache] = useState<
@@ -203,6 +224,10 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
     readerAliveRef.current = true
     return () => {
       readerAliveRef.current = false
+      if (firstFrameFallbackTimerRef.current != null) {
+        clearTimeout(firstFrameFallbackTimerRef.current)
+        firstFrameFallbackTimerRef.current = null
+      }
       disposeNovelWebViewController(controllerRef.current)
     }
   }, [])
@@ -268,22 +293,35 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
   const layoutDirectionRef = useRef(settings.layoutDirection)
   layoutDirectionRef.current = settings.layoutDirection
 
+  const lastAppliedPaddingRef = useRef<{
+    generation: number
+    top?: number
+    bottom?: number
+  } | null>(null)
+
   const applyContentPadding = useCallback(() => {
     const ctrl = controllerRef.current
-    if (!ctrl) return
-    const top = topPaddingRef.current
-    const bottom =
+    const generation = htmlGenerationRef.current
+    if (!ctrl || !generation || generation !== readyGenerationRef.current) return
+    const top = typeof topPaddingRef.current === "number" ? Math.round(topPaddingRef.current) : undefined
+    const rawBottom =
       layoutDirectionRef.current === "vertical"
         ? verticalBottomPaddingRef.current ?? bottomPaddingRef.current
         : bottomPaddingRef.current
+    const bottom = typeof rawBottom === "number" ? Math.round(rawBottom) : undefined
+    const prev = lastAppliedPaddingRef.current
+    if (prev && prev.generation === generation && prev.top === top && prev.bottom === bottom) {
+      return
+    }
+    lastAppliedPaddingRef.current = { generation, top, bottom }
     // 横排写 .immersive-content-wrapper，竖排写 .vertical-container（两者只需命中一个）
     // 这里只写内边距，**不重定位**：chrome（顶栏 / 配件栏）的收放属于浮层变化，
     // 不该让正文按陈旧锚点跳一次；真正需要重排的场合（字号 / 宽度 / 插图回填）各自会调。
     const script = `
       var el = document.querySelector('.immersive-content-wrapper') || document.querySelector('.vertical-container');
       if (el) {
-        ${typeof top === "number" ? `el.style.paddingTop = "${Math.round(top)}px";` : ""}
-        ${typeof bottom === "number" ? `el.style.paddingBottom = "${Math.round(bottom)}px";` : ""}
+        ${typeof top === "number" ? `el.style.paddingTop = "${top}px";` : ""}
+        ${typeof bottom === "number" ? `el.style.paddingBottom = "${bottom}px";` : ""}
       }
     `
     void ctrl.evaluateJavaScript(script).catch(() => {})
@@ -333,6 +371,9 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
 
     void ctrl
       .addScriptMessageHandler("readerReady", () => {
+        if (readyGenerationRef.current === 0 && htmlGenerationRef.current > 0) {
+          readyGenerationRef.current = htmlGenerationRef.current
+        }
         syncAmbient()
         replayLoadedImagesRef.current()
         applyContentPadding()
@@ -341,6 +382,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
           pendingJumpRef.current = null
           runJump(pending)
         }
+        markFirstFrameReady()
       })
       .catch(() => {})
 
@@ -393,7 +435,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
         }
       })
       .catch(() => {})
-  }, [novelId, syncAmbient, applyContentPadding, runJump])
+  }, [novelId, syncAmbient, applyContentPadding, runJump, markFirstFrameReady])
 
   // 载入 HTML：只在正文分块或横竖排方向变化时重建
   useEffect(() => {
@@ -419,6 +461,13 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
       allowContentWidth,
       seriesNavTint: appCustomTintHex(),
     })
+    const initialTop = typeof topPadding === "number" ? Math.round(topPadding) : undefined
+    const rawInitialBottom =
+      settings.layoutDirection === "vertical"
+        ? verticalBottomPadding ?? bottomPadding
+        : bottomPadding
+    const initialBottom = typeof rawInitialBottom === "number" ? Math.round(rawInitialBottom) : undefined
+    lastAppliedPaddingRef.current = { generation, top: initialTop, bottom: initialBottom }
     sentCustomBgKeyRef.current = resolvePaperBgKey(settings)
 
     const load = () => {
@@ -435,6 +484,16 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
         }
         readyGenerationRef.current = generation
         syncAmbient()
+        applyContentPadding()
+        if (!firstFrameReadyRef.current) {
+          if (firstFrameFallbackTimerRef.current != null) {
+            clearTimeout(firstFrameFallbackTimerRef.current)
+          }
+          // 兜底：若页面在后台 Tab 导致 requestAnimationFrame 暂停，loadHTML 完成后仍及时揭开
+          firstFrameFallbackTimerRef.current = setTimeout(() => {
+            if (readerAliveRef.current) markFirstFrameReady()
+          }, 220)
+        }
       })().catch(() => {})
     }
 
@@ -455,9 +514,14 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
   }, [chunks])
 
   // 版式热更新（字体、字号、字重、行高、段落、纸面主题与自定义背景图），不重载文档
+  const typographyMountedRef = useRef(false)
   useEffect(() => {
+    if (!typographyMountedRef.current) {
+      typographyMountedRef.current = true
+      return
+    }
     const ctrl = controllerRef.current
-    if (!ctrl) return
+    if (!ctrl || readyGenerationRef.current === 0) return
 
     const desiredKey = resolvePaperBgKey(settings)
     const needBgDataUrl = desiredKey !== sentCustomBgKeyRef.current
@@ -598,9 +662,13 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
   }, [chunks, textEmbeddedImages])
 
   return (
-    <WebView
-      controller={controller}
-      frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-    />
+    <ZStack frame={{ maxWidth: "infinity", maxHeight: "infinity" }}>
+      <WebView
+        controller={controller}
+        frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+        opacity={firstFrameReady ? 1 : 0}
+      />
+      {!firstFrameReady ? <LoadingView /> : null}
+    </ZStack>
   )
 }

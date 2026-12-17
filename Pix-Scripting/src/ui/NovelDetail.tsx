@@ -110,7 +110,12 @@ import {
   type NovelReaderSettings,
 } from "../store/novelReaderSettings"
 import { cleanHtmlCaption } from "../api/aiService"
-import { requestPixivRoute, onActiveTabChanged } from "../store/routeNavigation"
+import {
+  getActiveTabKind,
+  onActiveTabChanged,
+  requestPixivRoute,
+  type PixivTabKind,
+} from "../store/routeNavigation"
 import { AppNavigationLink, useDualRoute } from "./DualRouteContext"
 import { getActiveZoomNamespace } from "./NavigationZoomContext"
 
@@ -272,6 +277,19 @@ export function NovelDetailView(props: { novelID: number }) {
   // 配件栏收起会让安全区底边 / 胶囊高度变小，正文若跟着回缩，文档高度就变短，
   // 浏览器会把 scrollTop 裁到边界，阅读位置当场跳走。取历史最大值后这条路径不存在。
   const bottomReserveRef = useRef(0)
+  // 顶栏/底栏安全区在切底栏 Tab 或转场瞬间可能瞬态跌回 0，保留最近一次有效正值，
+  // 防止 paddingTop / verticalBottomPadding 被刷成 0px 再恢复引起正文闪跳。
+  const lastValidTopInsetRef = useRef(0)
+  const lastValidBottomInsetRef = useRef(0)
+  // 记录当前详情页所属的底栏 Tab：仅在切回本 Tab 时恢复锚点，离开到其他 Tab 不触发无谓重渲染。
+  const ownerTabRef = useRef<PixivTabKind>(getActiveTabKind())
+  const lastResumeAtRef = useRef(0)
+  const triggerResume = useCallback(() => {
+    const now = Date.now()
+    if (now - lastResumeAtRef.current < 150) return
+    lastResumeAtRef.current = now
+    setResumeNonce(now)
+  }, [])
 
   const guard = useAsyncGuard()
   const novelRef = useLatest(novel)
@@ -479,21 +497,25 @@ export function NovelDetailView(props: { novelID: number }) {
   }, [])
 
   // 切回本 Tab / 应用回到前台：通知正文按锚点回位。
-  // onAppear 在 Tab 容器内不可靠，所以用 tab 订阅 + scenePhase 双路。
-  // 文档侧的回位是幂等的：视口未就绪直接跳过，位置本来就对时一像素不动。
+  // onAppear 在 Tab 容器内不可靠，所以用 tab 订阅 + scenePhase 双路；
+  // 仅在切回本详情页所属 Tab 时触发，避免切去其他 Tab 时触发重渲染与离屏落位。
   useEffect(() => {
-    const unsubTab = onActiveTabChanged(() => {
-      setResumeNonce(Date.now())
+    const unsubTab = onActiveTabChanged((nextTab) => {
+      if (nextTab === ownerTabRef.current) {
+        triggerResume()
+      }
     })
     const onPhase = (phase: ScenePhase) => {
-      if (phase === "active") setResumeNonce(Date.now())
+      if (phase === "active" && getActiveTabKind() === ownerTabRef.current) {
+        triggerResume()
+      }
     }
     AppEvents.scenePhase.addListener(onPhase)
     return () => {
       unsubTab()
       AppEvents.scenePhase.removeListener(onPhase)
     }
-  }, [])
+  }, [triggerResume])
 
   useEffect(() => {
     return onUserFollowChanged((changedUserID, nextFollowed, nextRestrict) => {
@@ -1101,9 +1123,23 @@ export function NovelDetailView(props: { novelID: number }) {
         // 正文不再为浮球写避让（照插画详情页：浮球是覆盖层，几何由它自己持有），
         // 文末的呼吸空间由正文自己的 footer 承担；只增不减 ⇒ 文档高度只会变长。
         // 竖排走自己的 verticalBottomPadding，不参与这里。
+        if (proxy.safeAreaInsets.top > 0) {
+          lastValidTopInsetRef.current = proxy.safeAreaInsets.top
+        }
+        if (proxy.safeAreaInsets.bottom > 0) {
+          lastValidBottomInsetRef.current = proxy.safeAreaInsets.bottom
+        }
+        const stableTopInset =
+          proxy.safeAreaInsets.top > 0
+            ? proxy.safeAreaInsets.top
+            : lastValidTopInsetRef.current
+        const stableBottomInset =
+          proxy.safeAreaInsets.bottom > 0
+            ? proxy.safeAreaInsets.bottom
+            : lastValidBottomInsetRef.current
         const bottomReserve = Math.max(
           bottomReserveRef.current,
-          proxy.safeAreaInsets.bottom + bottomOverlayInset + Math.round(feedBottomInset / 2)
+          stableBottomInset + bottomOverlayInset + Math.round(feedBottomInset / 2)
         )
         bottomReserveRef.current = bottomReserve
         return (
@@ -1137,7 +1173,7 @@ export function NovelDetailView(props: { novelID: number }) {
               // 滚动位置可能被浏览器 clamp 到边界，这一次主动回位比等事件更可靠。
               // 走 resume（带块内偏移、不写进度）而不是 jumpTarget（块顶怼视口顶 + 落账）。
               if (readerAppearedRef.current) {
-                setResumeNonce(Date.now())
+                triggerResume()
               } else {
                 readerAppearedRef.current = true
               }
@@ -1377,9 +1413,9 @@ export function NovelDetailView(props: { novelID: number }) {
             ambientAlgorithm={ambientAlgorithm}
             jumpTarget={jumpTarget}
             resumeNonce={resumeNonce}
-            topPadding={proxy.safeAreaInsets.top}
+            topPadding={stableTopInset}
             bottomPadding={bottomReserve}
-            verticalBottomPadding={proxy.safeAreaInsets.bottom + bottomOverlayInset}
+            verticalBottomPadding={stableBottomInset + bottomOverlayInset}
             showHeader={false}
             allowContentWidth={allowContentWidth}
             onToggleChrome={() => setChromeVisible((prev) => !prev)}

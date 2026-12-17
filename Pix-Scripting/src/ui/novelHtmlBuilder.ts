@@ -145,6 +145,7 @@ function buildPaperBgLayerCss(tp: NovelTypographyPayload): string {
     bottom: -24px;
     z-index: -9998;
     pointer-events: none;
+    background-color: ${hasImage ? "var(--bg-color)" : "transparent"};
     background-image: ${bgImg};
     background-size: ${bgSize};
     background-repeat: ${bgRepeat};
@@ -152,6 +153,8 @@ function buildPaperBgLayerCss(tp: NovelTypographyPayload): string {
     filter: ${blurFilter};
     -webkit-filter: ${blurFilter};
     opacity: ${hasImage ? 1 : 0};
+  }
+  body.novel-transitions-ready .paper-bg-layer {
     transition: opacity 0.25s ease;
   }
   .paper-bg-overlay {
@@ -164,6 +167,8 @@ function buildPaperBgLayerCss(tp: NovelTypographyPayload): string {
     pointer-events: none;
     background: ${hasImage ? tp.customBgOverlayCss : "transparent"};
     opacity: ${hasImage ? 1 : 0};
+  }
+  body.novel-transitions-ready .paper-bg-overlay {
     transition: background 0.2s ease, opacity 0.25s ease;
   }`
 }
@@ -279,6 +284,7 @@ function buildSharedAmbientAndTypographyJs(
           var blurVal = (config.customBgBlurPx && config.customBgBlurPx > 0) ? ("blur(" + config.customBgBlurPx + "px)") : "none";
           paperLayer.style.filter = blurVal;
           paperLayer.style.webkitFilter = blurVal;
+          paperLayer.style.backgroundColor = hasImg ? "var(--bg-color)" : "transparent";
           paperLayer.style.opacity = hasImg ? "1" : "0";
           paperLayer.dataset.active = hasImg ? "1" : "0";
           paperOverlay.style.background = hasImg ? (config.customBgOverlayCss || "transparent") : "transparent";
@@ -291,6 +297,7 @@ function buildSharedAmbientAndTypographyJs(
             document.body.style.setProperty("background-color", "var(--bg-color)", "important");
           }
         } else {
+          paperLayer.style.backgroundColor = "transparent";
           paperLayer.style.opacity = "0";
           paperLayer.dataset.active = "0";
           paperOverlay.style.opacity = "0";
@@ -516,6 +523,8 @@ ${buildInitialPaperOverrideCss(tp)}
     pointer-events: none;
     background: ${ambientBgCss};
     opacity: ${effectiveAmbientActive ? 1 : 0};
+  }
+  body.novel-transitions-ready .ambient-bg-layer {
     transition: background 0.4s ease, opacity 0.4s ease;
   }
 ${buildPaperBgLayerCss(tp)}
@@ -1068,7 +1077,9 @@ ${buildSharedAmbientAndTypographyJs(false, hasCustomBgImage ? tp.customBgKey : "
       alignRaf = 0;
       if (!anchorId) {
         anchorOffset = 0;
-        scrollToNovelStart();
+        if ((window.scrollY || window.pageYOffset || 0) > 1) {
+          scrollToNovelStart();
+        }
         settleAlign();
         return;
       }
@@ -1278,10 +1289,23 @@ ${buildSharedAmbientAndTypographyJs(false, hasCustomBgImage ? tp.customBgKey : "
       alignToAnchor();
     });
 
-    // 首次落位：文档结构就绪一次，字体度量稳定再一次（字体变了行高就变）。
+    // 首次落位：先回填图片并落位到目标锚点，等两帧提交渲染后再通知原生揭开 WebView，
+    // 消除首帧闪现文首再跳转与首帧过渡闪烁。
+    var readerReadySent = false;
+    function scheduleReaderReady() {
+      if (readerReadySent) return;
+      readerReadySent = true;
+      requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+          if (document.body) document.body.classList.add("novel-transitions-ready");
+          notifyReaderReady();
+        });
+      });
+    }
     function startReader() {
-      notifyReaderReady();
+      flushPendingImages();
       alignToAnchor();
+      scheduleReaderReady();
       if (document.fonts && document.fonts.ready) {
         document.fonts.ready.then(alignToAnchor).catch(function() {});
       }
@@ -1488,6 +1512,8 @@ ${buildInitialPaperOverrideCss(tp)}
     pointer-events: none;
     background: ${ambientBgCss};
     opacity: ${effectiveAmbientActive ? 1 : 0};
+  }
+  body.novel-transitions-ready .ambient-bg-layer {
     transition: background 0.4s ease, opacity 0.4s ease;
   }
 ${buildPaperBgLayerCss(tp)}
@@ -2203,10 +2229,23 @@ ${buildSharedAmbientAndTypographyJs(true, hasCustomBgImage ? tp.customBgKey : ""
       new ResizeObserver(alignToAnchor).observe(document.body);
     }
 
-    // 首次落位：文档结构就绪一次，字体度量稳定再一次（字体变了行高就变）。
+    // 首次落位：先回填图片并落位到目标锚点，等两帧提交渲染后再通知原生揭开 WebView，
+    // 消除首帧闪现文首再跳转与首帧过渡闪烁。
+    var readerReadySent = false;
+    function scheduleReaderReady() {
+      if (readerReadySent) return;
+      readerReadySent = true;
+      requestAnimationFrame(function() {
+        requestAnimationFrame(function() {
+          if (document.body) document.body.classList.add("novel-transitions-ready");
+          notifyReaderReady();
+        });
+      });
+    }
     function startReader() {
-      notifyReaderReady();
+      flushPendingImages();
       alignToAnchor();
+      scheduleReaderReady();
       if (document.fonts && document.fonts.ready) {
         document.fonts.ready.then(alignToAnchor).catch(function() {});
       }
