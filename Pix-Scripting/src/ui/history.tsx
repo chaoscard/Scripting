@@ -31,15 +31,30 @@ import {
   PAGE_TOOLBAR_BACKGROUND_VISIBILITY,
 } from "./components/pageChrome"
 import {
+  BatchBookmarkSheet,
   EmptyView,
   FilteredContentNotice,
+  FloatingSelectionDock,
   formatDate,
   IllustFlowFeed,
   LoadMoreTrigger,
   NovelCard,
   RefreshableScrollView,
+  alertBatchResult,
+  batchApplyBookmarks,
+  batchDownloadIllusts,
+  batchDownloadNovels,
+  confirmBatchAction,
+  selectionToolbar,
+  type BatchBookmarkOptions,
 } from "./components"
-import { DockSegmentedBar, historySegmentedItems, useRegisterBottomAccessory } from "./bottomAccessory"
+import {
+  DockActionBar,
+  DockSegmentedBar,
+  historySegmentedItems,
+  useRegisterBottomAccessory,
+  type DockActionItem,
+} from "./bottomAccessory"
 import {
   checkAndConsumeViewingHistoryDetail,
   checkAndResetHistoryDirty,
@@ -49,6 +64,7 @@ import {
   onHistoryChanged,
   onHistoryEntryRecorded,
   refreshHistoryFromCloud,
+  removeHistoryEntries,
   removeHistoryEntry,
   type HistoryContentKind,
   type HistoryEntry,
@@ -291,6 +307,93 @@ export function HistoryView() {
   const [showNoticeAlert, setShowNoticeAlert] = useState(false)
   const hasCheckedNoticeRef = useRef(false)
 
+  // 多选模式状态
+  const [selectionMode, setSelectionMode] = useState(false)
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(() => new Set())
+  const [batchBusyText, setBatchBusyText] = useState<string | null>(null)
+  const [showBatchBookmarkSheet, setShowBatchBookmarkSheet] = useState(false)
+  const showBatchBookmarkSheetRef = useLatest(showBatchBookmarkSheet)
+  const [batchSheetSeq, setBatchSheetSeq] = useState(0)
+  const sheetDismissGuardUntilRef = useRef(0)
+  const illustItemsRef = useRef<Record<"illustration" | "manga", HistoryIllustItem[]>>({
+    illustration: [],
+    manga: [],
+  })
+  const novelItemsRef = useRef<HistoryNovelItem[]>([])
+
+  const closeBatchBookmarkSheet = useCallback(() => {
+    sheetDismissGuardUntilRef.current = Date.now() + 450
+    setShowBatchBookmarkSheet(false)
+  }, [])
+
+  const handleBatchSheetChanged = useCallback((presented: boolean) => {
+    if (!presented) {
+      sheetDismissGuardUntilRef.current = Date.now() + 450
+    }
+    setShowBatchBookmarkSheet(presented)
+  }, [])
+
+  const openBatchBookmarkSheet = useCallback(() => {
+    setBatchSheetSeq((seq) => seq + 1)
+    setShowBatchBookmarkSheet(true)
+  }, [])
+
+  const exitSelectionMode = useCallback(() => {
+    setSelectionMode(false)
+    setSelectedIds(new Set())
+    setShowBatchBookmarkSheet(false)
+  }, [])
+
+  const handleCancelSelection = useCallback(() => {
+    if (Date.now() < sheetDismissGuardUntilRef.current) return
+    exitSelectionMode()
+  }, [exitSelectionMode])
+
+  // 切换分类或搜索词时退出多选，避免跨结果集误操作
+  useEffect(() => {
+    exitSelectionMode()
+  }, [kind, searchQuery, exitSelectionMode])
+
+  const handleEnterSelection = useCallback((id: number) => {
+    setSelectionMode(true)
+    setSelectedIds(new Set([id]))
+  }, [])
+
+  const handleToggleSelect = useCallback((id: number) => {
+    setSelectedIds((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }, [])
+
+  const selectedCount = selectedIds.size
+  const isBusy = Boolean(batchBusyText)
+
+  const handleIllustSnapshot = useCallback(
+    (feedKind: "illustration" | "manga", items: HistoryIllustItem[]) => {
+      illustItemsRef.current[feedKind] = items
+    },
+    []
+  )
+
+  const handleNovelSnapshot = useCallback((items: HistoryNovelItem[]) => {
+    novelItemsRef.current = items
+  }, [])
+
+  const selectedSampleTags = useMemo(() => {
+    if (!showBatchBookmarkSheet) return undefined
+    if (kind === "novel") {
+      return novelItemsRef.current
+        .filter((it) => selectedIds.has(it.id))
+        .flatMap((it) => it.tags ?? [])
+    }
+    return illustItemsRef.current[kind]
+      .filter((it) => selectedIds.has(it.id))
+      .flatMap((it) => it.tags ?? [])
+  }, [showBatchBookmarkSheet, kind, selectedIds])
+
   useEffect(() => {
     if (!hasCheckedNoticeRef.current) {
       hasCheckedNoticeRef.current = true
@@ -327,10 +430,11 @@ export function HistoryView() {
   useEffect(() => {
     return onActiveTabChanged((nextTab: PixivTabKind) => {
       if (nextTab !== tabRef.current) {
-        // 切换到其他 Tab 离开历史页：重置搜索关键词与建议
+        // 切换到其他 Tab 离开历史页：重置搜索关键词与建议，并退出多选
         setSearchQuery("")
         setTagSuggestions([])
         setTagSuggestionsLoading(false)
+        exitSelectionMode()
       } else {
         // 切回历史页所属 Tab：若曾有静默回看标脏，执行全量重排刷新
         if (checkAndResetHistoryDirty()) {
@@ -365,22 +469,134 @@ export function HistoryView() {
     [hideNovels]
   )
 
-  const historyBottomAccessory = useMemo(() => historyItems.length <= 1 ? null : (
-    <DockSegmentedBar
-      items={historyItems}
-      value={kind}
-      onChanged={setKind}
-    />
-  ), [historyItems, kind])
+  const handleApplyBatchBookmark = useCallback(
+    async (options: BatchBookmarkOptions) => {
+      const ids = Array.from(selectedIds)
+      if (ids.length === 0) return
+      const targetKind: "illustration" | "novel" = kind === "novel" ? "novel" : "illustration"
+      setBatchBusyText(`收藏中 0/${ids.length}`)
+      try {
+        const res = await batchApplyBookmarks({
+          kind: targetKind,
+          ids,
+          restrict: options.restrict,
+          tags: options.tags,
+          tagMode: "replace",
+          onProgress: (done, total) => setBatchBusyText(`收藏中 ${done}/${total}`),
+        })
+        triggerHaptic(res.failedCount === 0 ? "success" : "warning")
+        sheetDismissGuardUntilRef.current = Date.now() + 450
+        exitSelectionMode()
+        if (res.failedCount > 0) {
+          const detail = res.firstError ? `（${res.firstError}）` : ""
+          void alertBatchResult(
+            "部分收藏失败",
+            `已收藏 ${res.successCount}/${res.totalCount} 项，${res.failedCount} 项失败${detail}。`
+          )
+        }
+      } finally {
+        setBatchBusyText(null)
+      }
+    },
+    [kind, selectedIds, exitSelectionMode]
+  )
+
+  const handleBatchDownload = useCallback(() => {
+    if (isBusy || selectedIds.size === 0) return
+    if (kind === "novel") {
+      const targets = novelItemsRef.current.filter((it) => selectedIds.has(it.id))
+      if (targets.length === 0) return
+      triggerHaptic("medium")
+      exitSelectionMode()
+      void batchDownloadNovels(targets, "浏览记录").catch((e: any) => {
+        if (e?.name !== "TaskAbortError") {
+          void alertBatchResult("批量导出失败", e?.message || "请检查网络后重试")
+        }
+      })
+    } else {
+      const targets = illustItemsRef.current[kind].filter((it) => selectedIds.has(it.id))
+      if (targets.length === 0) return
+      triggerHaptic("medium")
+      exitSelectionMode()
+      void batchDownloadIllusts(targets, "浏览记录").catch((e: any) => {
+        if (e?.name !== "TaskAbortError") {
+          void alertBatchResult("批量下载失败", e?.message || "请检查网络或相册权限后重试")
+        }
+      })
+    }
+  }, [isBusy, selectedIds, kind, exitSelectionMode])
+
+  const handleBatchDeleteHistory = useCallback(async () => {
+    if (isBusy || selectedIds.size === 0) return
+    const ids = Array.from(selectedIds)
+    const confirmed = await confirmBatchAction(
+      "删除浏览记录",
+      `确定删除已选中的 ${ids.length} 条${historyKindTitle(kind)}浏览记录吗？`,
+      "删除"
+    )
+    if (!confirmed) return
+    triggerHaptic("warning")
+    removeHistoryEntries(kind === "novel" ? "novel" : "illust", ids)
+    exitSelectionMode()
+    void refreshAllFeeds()
+  }, [isBusy, selectedIds, kind, exitSelectionMode, refreshAllFeeds])
+
+  const selectionActions = useMemo<DockActionItem[]>(() => {
+    const disabled = isBusy || selectedCount === 0
+    return [
+      {
+        key: "history-batch-bookmark",
+        label: "收藏",
+        icon: "heart",
+        color: "systemPink",
+        disabled,
+        action: () => {
+          triggerHaptic("selection")
+          openBatchBookmarkSheet()
+        },
+      },
+      {
+        key: "history-batch-download",
+        label: "下载",
+        icon: "square.and.arrow.down",
+        disabled,
+        action: handleBatchDownload,
+      },
+      {
+        key: "history-batch-delete",
+        label: "删除记录",
+        icon: "trash",
+        color: "systemRed",
+        disabled,
+        action: () => void handleBatchDeleteHistory(),
+      },
+    ]
+  }, [isBusy, selectedCount, openBatchBookmarkSheet, handleBatchDownload, handleBatchDeleteHistory])
+
+  const historyBottomAccessory = useMemo(
+    () =>
+      selectionMode ? (
+        <DockActionBar items={selectionActions} />
+      ) : historyItems.length <= 1 ? null : (
+        <DockSegmentedBar
+          items={historyItems}
+          value={kind}
+          onChanged={setKind}
+        />
+      ),
+    [selectionMode, selectionActions, historyItems, kind]
+  )
   useRegisterBottomAccessory("history", historyBottomAccessory, isAppleMusic)
 
   function clearCurrentKind() {
     clearHistoryKind(kind)
+    exitSelectionMode()
     void refreshAllFeeds()
   }
 
   return (
     <ZStack
+      alignment="bottom"
       navigationBarTitleDisplayMode="inline"
       toolbarBackground={PAGE_TOOLBAR_BACKGROUND}
       toolbarBackgroundVisibility={PAGE_TOOLBAR_BACKGROUND_VISIBILITY}
@@ -411,6 +627,11 @@ export function HistoryView() {
             />
           </Group>
         ),
+      }}
+      onDisappear={() => {
+        if (!showBatchBookmarkSheetRef.current) {
+          exitSelectionMode()
+        }
       }}
       onAppear={() => {
         if (isSelectingFromAnalyticsRef.current) {
@@ -458,16 +679,25 @@ export function HistoryView() {
           />
         ),
       }}
-      toolbar={historyToolbar({
-        kind,
-        hideNovels,
-        isAppleMusic,
-        isSplitViewActive,
-        isFullScreenPad,
-        onKindChange: setKind,
-        onClear: clearCurrentKind,
-        onOpenAnalytics: handleOpenAnalytics,
-      })}
+      toolbar={
+        selectionMode
+          ? selectionToolbar({
+              selectedCount,
+              busyText: batchBusyText,
+              onCancel: handleCancelSelection,
+              onDone: exitSelectionMode,
+            })
+          : historyToolbar({
+              kind,
+              hideNovels,
+              isAppleMusic,
+              isSplitViewActive,
+              isFullScreenPad,
+              onKindChange: setKind,
+              onClear: clearCurrentKind,
+              onOpenAnalytics: handleOpenAnalytics,
+            })
+      }
       searchable={{
         value: searchQuery,
         onChanged: handleSearchQueryChanged,
@@ -553,6 +783,11 @@ export function HistoryView() {
               enabled={isTabActive && kind === "illustration"}
               searchWords={searchWords}
               searchQuery={searchQuery}
+              selectionMode={selectionMode && kind === "illustration"}
+              selectedIds={selectedIds}
+              onToggleSelect={handleToggleSelect}
+              onEnterSelection={handleEnterSelection}
+              onIllustSnapshot={(items) => handleIllustSnapshot("illustration", items)}
               onFirstImageUrlChange={(url) => {
                 if (kind === "illustration") setAmbientImageUrl(url)
               }}
@@ -579,6 +814,11 @@ export function HistoryView() {
                 enabled={isTabActive && kind === "manga"}
                 searchWords={searchWords}
                 searchQuery={searchQuery}
+                selectionMode={selectionMode && kind === "manga"}
+                selectedIds={selectedIds}
+                onToggleSelect={handleToggleSelect}
+                onEnterSelection={handleEnterSelection}
+                onIllustSnapshot={(items) => handleIllustSnapshot("manga", items)}
                 onFirstImageUrlChange={(url) => {
                   if (kind === "manga") setAmbientImageUrl(url)
                 }}
@@ -606,6 +846,11 @@ export function HistoryView() {
                 enabled={isTabActive && kind === "novel" && !hideNovels}
                 searchWords={searchWords}
                 searchQuery={searchQuery}
+                selectionMode={selectionMode && kind === "novel"}
+                selectedIds={selectedIds}
+                onToggleSelect={handleToggleSelect}
+                onEnterSelection={handleEnterSelection}
+                onNovelSnapshot={handleNovelSnapshot}
                 onFirstImageUrlChange={(url) => {
                   if (kind === "novel") setAmbientImageUrl(url)
                 }}
@@ -617,6 +862,34 @@ export function HistoryView() {
           </RefreshableScrollView>
         </VStack>
       ) : null}
+
+      {/* 仅在未开启苹果音乐样式（经典布局）下绘制底部液态玻璃浮动操作胶囊 */}
+      {selectionMode && !isAppleMusic ? (
+        <VStack zIndex={20} frame={{ maxWidth: "infinity" }}>
+          <FloatingSelectionDock items={selectionActions} />
+        </VStack>
+      ) : null}
+
+      {/* 批量收藏 Sheet（独立挂载，不与「我的足迹」Sheet 及顶栏 toolbar 冲突） */}
+      <VStack
+        frame={{ width: 0, height: 0 }}
+        sheet={{
+          isPresented: showBatchBookmarkSheet,
+          onChanged: handleBatchSheetChanged,
+          content: (
+            <BatchBookmarkSheet
+              key={`history-batch-sheet-${batchSheetSeq}`}
+              kind={kind === "novel" ? "novel" : "illustration"}
+              mode="add"
+              selectedCount={selectedCount}
+              initialRestrict="public"
+              sampleTags={selectedSampleTags}
+              onApply={handleApplyBatchBookmark}
+              onClose={closeBatchBookmarkSheet}
+            />
+          ),
+        }}
+      />
     </ZStack>
   )
 }
@@ -851,10 +1124,27 @@ function IllustHistoryFeed(props: {
   enabled?: boolean
   searchQuery?: string
   searchWords?: ReadonlyArray<string>
+  selectionMode?: boolean
+  selectedIds?: ReadonlySet<number>
+  onToggleSelect?: (id: number) => void
+  onEnterSelection?: (id: number) => void
+  onIllustSnapshot?: (items: HistoryIllustItem[]) => void
   onFirstImageUrlChange?: (url: string | null) => void
   onRegisterRefresh?: (fn: () => Promise<void>) => void
 }) {
-  const { kind, enabled = true, searchQuery = "", searchWords, onFirstImageUrlChange, onRegisterRefresh } = props
+  const {
+    kind,
+    enabled = true,
+    searchQuery = "",
+    searchWords,
+    selectionMode = false,
+    selectedIds,
+    onToggleSelect,
+    onEnterSelection,
+    onIllustSnapshot,
+    onFirstImageUrlChange,
+    onRegisterRefresh,
+  } = props
   const queryWords = useMemo(() => searchWords ?? parseHistoryQuery(searchQuery), [searchWords, searchQuery])
   const readItems = useHistorySearchItems(kind, () => loadHistoryIllusts(kind))
 
@@ -935,12 +1225,20 @@ function IllustHistoryFeed(props: {
     })
   }, [paged.refresh, onRegisterRefresh])
 
+  useEffect(() => {
+    onIllustSnapshot?.(paged.items)
+  }, [paged.items, onIllustSnapshot])
+
   return (
     <VStack alignment="leading" spacing={10}>
       <IllustHistoryContent
         paged={paged}
         kind={kind}
         searchQuery={searchQuery}
+        selectionMode={selectionMode}
+        selectedIds={selectedIds}
+        onToggleSelect={onToggleSelect}
+        onEnterSelection={onEnterSelection}
       />
     </VStack>
   )
@@ -950,10 +1248,26 @@ function NovelHistoryFeed(props: {
   enabled?: boolean
   searchQuery?: string
   searchWords?: ReadonlyArray<string>
+  selectionMode?: boolean
+  selectedIds?: ReadonlySet<number>
+  onToggleSelect?: (id: number) => void
+  onEnterSelection?: (id: number) => void
+  onNovelSnapshot?: (items: HistoryNovelItem[]) => void
   onFirstImageUrlChange?: (url: string | null) => void
   onRegisterRefresh?: (fn: () => Promise<void>) => void
 }) {
-  const { enabled = true, searchQuery = "", searchWords, onFirstImageUrlChange, onRegisterRefresh } = props
+  const {
+    enabled = true,
+    searchQuery = "",
+    searchWords,
+    selectionMode = false,
+    selectedIds,
+    onToggleSelect,
+    onEnterSelection,
+    onNovelSnapshot,
+    onFirstImageUrlChange,
+    onRegisterRefresh,
+  } = props
   const queryWords = useMemo(() => searchWords ?? parseHistoryQuery(searchQuery), [searchWords, searchQuery])
   const readItems = useHistorySearchItems("novel", loadHistoryNovels)
 
@@ -1030,11 +1344,19 @@ function NovelHistoryFeed(props: {
     })
   }, [paged.refresh, onRegisterRefresh])
 
+  useEffect(() => {
+    onNovelSnapshot?.(paged.items)
+  }, [paged.items, onNovelSnapshot])
+
   return (
     <VStack alignment="leading" spacing={10}>
       <NovelHistoryContent
         paged={paged}
         searchQuery={searchQuery}
+        selectionMode={selectionMode}
+        selectedIds={selectedIds}
+        onToggleSelect={onToggleSelect}
+        onEnterSelection={onEnterSelection}
       />
     </VStack>
   )
@@ -1045,6 +1367,12 @@ function HistoryFeed(props: {
   enabled?: boolean
   searchQuery?: string
   searchWords?: ReadonlyArray<string>
+  selectionMode?: boolean
+  selectedIds?: ReadonlySet<number>
+  onToggleSelect?: (id: number) => void
+  onEnterSelection?: (id: number) => void
+  onIllustSnapshot?: (items: HistoryIllustItem[]) => void
+  onNovelSnapshot?: (items: HistoryNovelItem[]) => void
   onFirstImageUrlChange?: (url: string | null) => void
   onRegisterRefresh?: (fn: () => Promise<void>) => void
 }) {
@@ -1054,6 +1382,11 @@ function HistoryFeed(props: {
         enabled={props.enabled}
         searchQuery={props.searchQuery}
         searchWords={props.searchWords}
+        selectionMode={props.selectionMode}
+        selectedIds={props.selectedIds}
+        onToggleSelect={props.onToggleSelect}
+        onEnterSelection={props.onEnterSelection}
+        onNovelSnapshot={props.onNovelSnapshot}
         onFirstImageUrlChange={props.onFirstImageUrlChange}
         onRegisterRefresh={props.onRegisterRefresh}
       />
@@ -1066,6 +1399,11 @@ function HistoryFeed(props: {
       enabled={props.enabled}
       searchQuery={props.searchQuery}
       searchWords={props.searchWords}
+      selectionMode={props.selectionMode}
+      selectedIds={props.selectedIds}
+      onToggleSelect={props.onToggleSelect}
+      onEnterSelection={props.onEnterSelection}
+      onIllustSnapshot={props.onIllustSnapshot}
       onFirstImageUrlChange={props.onFirstImageUrlChange}
       onRegisterRefresh={props.onRegisterRefresh}
     />
@@ -1076,8 +1414,29 @@ function IllustHistoryContent(props: {
   paged: ReturnType<typeof usePagedList<HistoryIllustItem>>
   kind: "illustration" | "manga"
   searchQuery?: string
+  selectionMode?: boolean
+  selectedIds?: ReadonlySet<number>
+  onToggleSelect?: (id: number) => void
+  onEnterSelection?: (id: number) => void
 }) {
-  const { paged, kind, searchQuery = "" } = props
+  const {
+    paged,
+    kind,
+    searchQuery = "",
+    selectionMode = false,
+    selectedIds,
+    onToggleSelect,
+    onEnterSelection,
+  } = props
+
+  const handleToggleIllustSelect = useCallback(
+    (illust: PixivIllustration) => onToggleSelect?.(illust.id),
+    [onToggleSelect]
+  )
+  const handleEnterIllustSelection = useCallback(
+    (illust: PixivIllustration) => onEnterSelection?.(illust.id),
+    [onEnterSelection]
+  )
 
   const footerTextOf = useCallback((illust: PixivIllustration) => {
     const viewedAt = (illust as HistoryIllustItem).viewedAt
@@ -1143,6 +1502,10 @@ function IllustHistoryContent(props: {
         onRetryLoadMore={paged.retryLoadMore}
         footerTextOf={footerTextOf}
         contextMenuOf={contextMenuOf}
+        selectionMode={selectionMode}
+        selectedIds={selectedIds}
+        onToggleSelect={handleToggleIllustSelect}
+        onEnterSelection={handleEnterIllustSelection}
       />
     </VStack>
   )
@@ -1151,8 +1514,19 @@ function IllustHistoryContent(props: {
 function NovelHistoryContent(props: {
   paged: ReturnType<typeof usePagedList<HistoryNovelItem>>
   searchQuery?: string
+  selectionMode?: boolean
+  selectedIds?: ReadonlySet<number>
+  onToggleSelect?: (id: number) => void
+  onEnterSelection?: (id: number) => void
 }) {
-  const { paged, searchQuery = "" } = props
+  const {
+    paged,
+    searchQuery = "",
+    selectionMode = false,
+    selectedIds,
+    onToggleSelect,
+    onEnterSelection,
+  } = props
 
   const isSearching = Boolean(searchQuery.trim())
 
@@ -1193,6 +1567,10 @@ function NovelHistoryContent(props: {
             novel={entry}
             priority={index}
             footerText={formatDate(new Date(entry.viewedAt).toISOString())}
+            selectionMode={selectionMode}
+            multiSelected={selectionMode ? Boolean(selectedIds?.has(entry.id)) : false}
+            onToggleSelect={() => onToggleSelect?.(entry.id)}
+            onEnterSelection={() => onEnterSelection?.(entry.id)}
             contextMenu={{
               menuItems: (
                 <Group>

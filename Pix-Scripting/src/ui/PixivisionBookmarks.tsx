@@ -37,9 +37,15 @@ function bookmarkToArticle(item: PixivisionBookmarkItem): PixivisionArticle {
 export function PixivisionBookmarksContent(props: {
   isAscending?: boolean
   onFirstImageUrlChange?: (url: string | null) => void
+  selectionMode?: boolean
+  selectedIds?: ReadonlySet<number>
+  onToggleSelect?: (id: number) => void
+  onEnterSelection?: (id: number) => void
+  onItemsSnapshot?: (items: PixivisionBookmarkItem[]) => void
 }) {
   const [items, setItems] = useState<PixivisionBookmarkItem[]>(() => loadPixivisionBookmarks())
   const isAscending = props.isAscending ?? false
+  const selectionMode = Boolean(props.selectionMode)
 
   useEffect(() => {
     void preparePixivisionBookmarksStorage().then(() => {
@@ -65,6 +71,10 @@ export function PixivisionBookmarksContent(props: {
   useEffect(() => {
     props.onFirstImageUrlChange?.(firstImageUrl)
   }, [firstImageUrl, props.onFirstImageUrlChange])
+
+  useEffect(() => {
+    props.onItemsSnapshot?.(sortedItems)
+  }, [sortedItems, props.onItemsSnapshot])
 
   const handleRefresh = useCallback(async () => {
     await preparePixivisionBookmarksStorage()
@@ -93,6 +103,10 @@ export function PixivisionBookmarksContent(props: {
                 key={item.id}
                 article={bookmarkToArticle(item)}
                 priority={index}
+                selectionMode={selectionMode}
+                multiSelected={selectionMode ? Boolean(props.selectedIds?.has(item.id)) : false}
+                onToggleSelect={props.onToggleSelect ? () => props.onToggleSelect?.(item.id) : undefined}
+                onEnterSelection={props.onEnterSelection ? () => props.onEnterSelection?.(item.id) : undefined}
                 contextMenu={{
                   menuItems: (
                     <Group>

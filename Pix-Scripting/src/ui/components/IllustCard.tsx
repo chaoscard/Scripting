@@ -95,6 +95,12 @@ export function IllustCard(props: {
   contextMenu?: any
   /** 隐藏长按菜单的「查看主页」（用于用户主页自身的作品流，避免重复压入同一页） */
   hideViewProfile?: boolean
+  /** 多选模式：点击卡片切换勾选态，并复用分栏选中边框指示器 */
+  selectionMode?: boolean
+  multiSelected?: boolean
+  onToggleSelect?: () => void
+  /** 长按菜单中「选择更多」入口；传入时自动注入 */
+  onEnterSelection?: () => void
 }) {
   const {
     illust,
@@ -110,6 +116,10 @@ export function IllustCard(props: {
     footerText,
     contextMenu,
     hideViewProfile = false,
+    selectionMode = false,
+    multiSelected = false,
+    onToggleSelect,
+    onEnterSelection,
   } = props
   cacheIllust(illust)
   const [bookmarked, setBookmarked] = useIllustBookmark(illust.id, illust.is_bookmarked)
@@ -118,7 +128,7 @@ export function IllustCard(props: {
   const [showBlockSheet, setShowBlockSheet] = useState(false)
   const { isItemActive } = useDualRoute()
   const { getSource } = useNavigationZoom()
-  const isSelected = isItemActive("illust", illust.id)
+  const isSelected = selectionMode ? Boolean(multiSelected) : isItemActive("illust", illust.id)
   const [downloading, setDownloading] = useState(false)
   const [compactSetting, setCompactSetting] = useState(() => loadSettings().compactIllustCard)
 
@@ -242,22 +252,32 @@ export function IllustCard(props: {
     }
   }, [illust, downloading])
 
+  const handleToggleSelect = useCallback(() => {
+    triggerHaptic("selection")
+    onToggleSelect?.()
+  }, [onToggleSelect])
+
   const resolvedContextMenu = useMemo(
     () =>
-      renderIllustContextMenu(
-        illust,
-        downloading,
-        handleDownload,
-        () => setShowBlockSheet(true),
-        contextMenu,
-        hideViewProfile
-      ),
+      selectionMode
+        ? undefined
+        : renderIllustContextMenu(
+            illust,
+            downloading,
+            handleDownload,
+            () => setShowBlockSheet(true),
+            contextMenu,
+            hideViewProfile,
+            onEnterSelection
+          ),
     [
+      selectionMode,
       illust,
       downloading,
       handleDownload,
       contextMenu,
       hideViewProfile,
+      onEnterSelection,
     ]
   )
 
@@ -307,47 +327,89 @@ export function IllustCard(props: {
         }
       >
         <ZStack alignment="bottomTrailing" frame={cardFrame}>
-          <AppNavigationLink
-            value={`illust:${illust.id}`}
-            frame={cardFrame}
-            contextMenu={resolvedContextMenu}
-          >
-            <ZStack alignment="topLeading" frame={cardFrame}>
-              <ZStack
-                alignment="bottomLeading"
-                aspectRatio={flow || hero ? undefined : { value: 1, contentMode: "fill" }}
-                frame={imageFrame ?? { maxWidth: "infinity" }}
-                clipShape={{ type: "rect", cornerRadius: hero ? 12 : 10 }}
-                clipped={true}
-                matchedTransitionSource={getSource(`illust:${illust.id}`)}
-              >
-                <CachedImage
-                  url={
-                    imageVisible
-                      ? hero
-                        ? heroCardThumbUrlOf(illust)
-                        : cardThumbUrlOf(illust)
-                      : null
-                  }
-                  previewUrl={hero ? cardThumbUrlOf(illust, "medium") : undefined}
-                  aspectRatioValue={flow || hero ? imageRatio : 1}
-                  contentMode={flow || hero ? (isExtremeTall ? "fill" : "fit") : "fill"}
-                  centerCropAspect={isExtremeTall ? MIN_FLOW_IMAGE_RATIO : undefined}
-                  cropAnchor={isExtremeTall ? "top" : "center"}
-                  centerCropSquare={!flow && !hero}
-                  cornerRadius={hero ? 12 : 10}
-                  frame={imageFrame}
-                  priority={effectivePriority}
-                  isSprint={isSprintCard}
-                />
-                {illust.page_count > 1 ? (
-                  <PageCountBadge count={illust.page_count} hero={hero} />
-                ) : null}
+          {selectionMode ? (
+            <Button
+              buttonStyle="plain"
+              frame={cardFrame}
+              action={handleToggleSelect}
+            >
+              <ZStack alignment="topLeading" frame={cardFrame}>
+                <ZStack
+                  alignment="bottomLeading"
+                  aspectRatio={flow || hero ? undefined : { value: 1, contentMode: "fill" }}
+                  frame={imageFrame ?? { maxWidth: "infinity" }}
+                  clipShape={{ type: "rect", cornerRadius: hero ? 12 : 10 }}
+                  clipped={true}
+                >
+                  <CachedImage
+                    url={
+                      imageVisible
+                        ? hero
+                          ? heroCardThumbUrlOf(illust)
+                          : cardThumbUrlOf(illust)
+                        : null
+                    }
+                    previewUrl={hero ? cardThumbUrlOf(illust, "medium") : undefined}
+                    aspectRatioValue={flow || hero ? imageRatio : 1}
+                    contentMode={flow || hero ? (isExtremeTall ? "fill" : "fit") : "fill"}
+                    centerCropAspect={isExtremeTall ? MIN_FLOW_IMAGE_RATIO : undefined}
+                    cropAnchor={isExtremeTall ? "top" : "center"}
+                    centerCropSquare={!flow && !hero}
+                    cornerRadius={hero ? 12 : 10}
+                    frame={imageFrame}
+                    priority={effectivePriority}
+                    isSprint={isSprintCard}
+                  />
+                  {illust.page_count > 1 ? (
+                    <PageCountBadge count={illust.page_count} hero={hero} />
+                  ) : null}
+                </ZStack>
+                {cornerBadge ?? null}
               </ZStack>
-              {cornerBadge ?? null}
-            </ZStack>
-          </AppNavigationLink>
-          {showBookmarkButton ? (
+            </Button>
+          ) : (
+            <AppNavigationLink
+              value={`illust:${illust.id}`}
+              frame={cardFrame}
+              contextMenu={resolvedContextMenu}
+            >
+              <ZStack alignment="topLeading" frame={cardFrame}>
+                <ZStack
+                  alignment="bottomLeading"
+                  aspectRatio={flow || hero ? undefined : { value: 1, contentMode: "fill" }}
+                  frame={imageFrame ?? { maxWidth: "infinity" }}
+                  clipShape={{ type: "rect", cornerRadius: hero ? 12 : 10 }}
+                  clipped={true}
+                  matchedTransitionSource={getSource(`illust:${illust.id}`)}
+                >
+                  <CachedImage
+                    url={
+                      imageVisible
+                        ? hero
+                          ? heroCardThumbUrlOf(illust)
+                          : cardThumbUrlOf(illust)
+                        : null
+                    }
+                    previewUrl={hero ? cardThumbUrlOf(illust, "medium") : undefined}
+                    aspectRatioValue={flow || hero ? imageRatio : 1}
+                    contentMode={flow || hero ? (isExtremeTall ? "fill" : "fit") : "fill"}
+                    centerCropAspect={isExtremeTall ? MIN_FLOW_IMAGE_RATIO : undefined}
+                    cropAnchor={isExtremeTall ? "top" : "center"}
+                    centerCropSquare={!flow && !hero}
+                    cornerRadius={hero ? 12 : 10}
+                    frame={imageFrame}
+                    priority={effectivePriority}
+                    isSprint={isSprintCard}
+                  />
+                  {illust.page_count > 1 ? (
+                    <PageCountBadge count={illust.page_count} hero={hero} />
+                  ) : null}
+                </ZStack>
+                {cornerBadge ?? null}
+              </ZStack>
+            </AppNavigationLink>
+          )}
+          {showBookmarkButton && !selectionMode ? (
             <BookmarkButton
               hero={hero}
               bookmarked={bookmarked}
@@ -374,38 +436,68 @@ export function IllustCard(props: {
         </ZStack>
         {!isCompact ? (
           <>
-            <AppNavigationLink
-              value={`illust:${illust.id}`}
-              contextMenu={resolvedContextMenu}
-            >
-              <Text
-                font={hero ? "headline" : "caption"}
-                fontWeight={hero ? "bold" : "medium"}
-                lineLimit={hero ? 2 : 1}
-                padding={{ horizontal: hero ? 6 : 4, top: hero ? 4 : 2 }}
+            {selectionMode ? (
+              <Button buttonStyle="plain" action={handleToggleSelect}>
+                <Text
+                  font={hero ? "headline" : "caption"}
+                  fontWeight={hero ? "bold" : "medium"}
+                  lineLimit={hero ? 2 : 1}
+                  padding={{ horizontal: hero ? 6 : 4, top: hero ? 4 : 2 }}
+                >
+                  {illust.title}
+                </Text>
+              </Button>
+            ) : (
+              <AppNavigationLink
+                value={`illust:${illust.id}`}
+                contextMenu={resolvedContextMenu}
               >
-                {illust.title}
-              </Text>
-            </AppNavigationLink>
+                <Text
+                  font={hero ? "headline" : "caption"}
+                  fontWeight={hero ? "bold" : "medium"}
+                  lineLimit={hero ? 2 : 1}
+                  padding={{ horizontal: hero ? 6 : 4, top: hero ? 4 : 2 }}
+                >
+                  {illust.title}
+                </Text>
+              </AppNavigationLink>
+            )}
             <HStack
               spacing={hero ? 8 : 5}
               padding={{ horizontal: hero ? 6 : 4, bottom: footerText ? 0 : (hero ? 6 : 4) }}
               frame={{ maxWidth: "infinity" }}
             >
-              <AppNavigationLink
-                value={`illust:${illust.id}`}
-                frame={{ maxWidth: "infinity", alignment: "leading" }}
-                contextMenu={resolvedContextMenu}
-              >
-                <Text
-                  font={hero ? "subheadline" : "caption2"}
-                  foregroundStyle="secondaryLabel"
-                  lineLimit={1}
+              {selectionMode ? (
+                <Button
+                  buttonStyle="plain"
                   frame={{ maxWidth: "infinity", alignment: "leading" }}
+                  action={handleToggleSelect}
                 >
-                  {illust.user.name}
-                </Text>
-              </AppNavigationLink>
+                  <Text
+                    font={hero ? "subheadline" : "caption2"}
+                    foregroundStyle="secondaryLabel"
+                    lineLimit={1}
+                    frame={{ maxWidth: "infinity", alignment: "leading" }}
+                  >
+                    {illust.user.name}
+                  </Text>
+                </Button>
+              ) : (
+                <AppNavigationLink
+                  value={`illust:${illust.id}`}
+                  frame={{ maxWidth: "infinity", alignment: "leading" }}
+                  contextMenu={resolvedContextMenu}
+                >
+                  <Text
+                    font={hero ? "subheadline" : "caption2"}
+                    foregroundStyle="secondaryLabel"
+                    lineLimit={1}
+                    frame={{ maxWidth: "infinity", alignment: "leading" }}
+                  >
+                    {illust.user.name}
+                  </Text>
+                </AppNavigationLink>
+              )}
               <HStack
                 spacing={hero ? 8 : 5}
                 fixedSize={{ horizontal: true, vertical: false }}
@@ -446,7 +538,8 @@ function renderIllustContextMenu(
   onDownload: () => void,
   onOpenBlockSheet: () => void,
   customContextMenu?: any,
-  hideViewProfile = false
+  hideViewProfile = false,
+  onEnterSelection?: () => void
 ) {
   const authorId = illust.user?.id
   const pageCount = illust.page_count ?? 1
@@ -474,6 +567,16 @@ function renderIllustContextMenu(
 
   const defaultMenuItems = (
     <Group>
+      {onEnterSelection ? (
+        <Button
+          title="选择更多"
+          systemImage="checkmark.circle"
+          action={() => {
+            triggerHaptic("selection")
+            onEnterSelection()
+          }}
+        />
+      ) : null}
       <Button
         title={downloading ? "下载中…" : downloadTitle}
         systemImage={downloadIcon}

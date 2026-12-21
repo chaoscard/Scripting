@@ -138,8 +138,17 @@ export function removePixivisionBookmark(
   userId?: string | number | null
 ): void {
   if (!articleId || articleId <= 0) return
+  removePixivisionBookmarks([articleId], userId)
+}
+
+export function removePixivisionBookmarks(
+  articleIds: ReadonlyArray<number>,
+  userId?: string | number | null
+): void {
+  const idSet = new Set(articleIds.filter((id) => typeof id === "number" && id > 0))
+  if (idSet.size === 0) return
   const current = loadPixivisionBookmarks(userId)
-  const filtered = current.filter((x) => x.id !== articleId)
+  const filtered = current.filter((x) => !idSet.has(x.id))
   if (filtered.length !== current.length) {
     persistBookmarks(filtered, userId)
   }

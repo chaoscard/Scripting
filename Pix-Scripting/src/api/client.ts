@@ -113,13 +113,21 @@ export function imageHeaders(url?: string): Record<string, string> {
   return headers
 }
 
-function formBody(values: Record<string, string>): string {
-  return Object.entries(values)
-    .map(
-      ([k, v]) =>
-        `${encodeURIComponent(k)}=${encodeURIComponent(v)}`
-    )
-    .join("&")
+export type FormValue = string | ReadonlyArray<string>
+
+function formBody(values: Record<string, FormValue>): string {
+  const parts: string[] = []
+  for (const [k, v] of Object.entries(values)) {
+    const encodedKey = encodeURIComponent(k)
+    if (typeof v === "string") {
+      parts.push(`${encodedKey}=${encodeURIComponent(v)}`)
+    } else {
+      for (const item of v) {
+        parts.push(`${encodedKey}=${encodeURIComponent(item)}`)
+      }
+    }
+  }
+  return parts.join("&")
 }
 
 async function parseError(data: Data | null): Promise<string> {
@@ -339,7 +347,7 @@ export async function apiGet<T = any>(
 
 export async function apiPost<T = any>(
   path: string,
-  form: Record<string, string>,
+  form: Record<string, FormValue>,
   accessToken: string | null
 ): Promise<T> {
   const baseUrl = getApiBaseUrl()
@@ -485,6 +493,36 @@ export async function apiGetPublicJson<T = any>(
     if (!data) throw new PixivError(status, "空响应")
     return parseApiResponseJson<T>(data.toRawString(), status)
   })
+}
+
+// 向 Pixiv 网页版 AJAX 端点发送 JSON POST（依赖 Cookie + x-csrf-token，不携带 App Authorization）。
+export async function apiPostWebJson<T = any>(
+  url: string,
+  payload: unknown,
+  allowedOrigin: string | string[],
+  extraHeaders?: Record<string, string>
+): Promise<T> {
+  const { status, data } = await rawRequest(url, "POST", {
+    headers: {
+      Accept: "application/json",
+      "Content-Type": "application/json; charset=utf-8",
+      ...(extraHeaders ?? {}),
+    },
+    body: JSON.stringify(payload),
+    allowedOrigin,
+  })
+  if (status < 200 || status >= 300) {
+    const message = await parseError(data)
+    throw new PixivError(status, message || `请求失败（${status}）`)
+  }
+  if (!data) return null as T
+  const raw = data.toRawString() ?? ""
+  if (!raw.trim()) return null as T
+  const parsed = parseApiResponseJson<any>(raw, status)
+  if (parsed && parsed.error === true) {
+    throw new PixivError(status, String(parsed.message || "网页接口返回错误"))
+  }
+  return parsed as T
 }
 
 export function isAllowedImageDownloadURL(url: string): boolean {

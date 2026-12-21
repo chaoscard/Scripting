@@ -58,6 +58,7 @@ import {
   apiGetPublicText,
   apiGetText,
   apiPost,
+  apiPostWebJson,
   PixivError,
   QueryParams,
 } from "./client"
@@ -306,13 +307,13 @@ export async function addBookmark(
   tags: string[],
   accessToken: string
 ): Promise<void> {
-  const form: Record<string, string> = {
+  const form: Record<string, string | string[]> = {
     illust_id: String(id),
     restrict,
   }
   const clean = tags.map((t) => t.trim()).filter((t) => t.length > 0)
   if (clean.length > 0) {
-    form["tags[]"] = clean.join(" ")
+    form["tags[]"] = clean
   }
   await apiPost("/v2/illust/bookmark/add", form, accessToken)
   notifyIllustBookmarkChanged(id, true, restrict, clean)
@@ -755,6 +756,275 @@ export function getWebHeaders(referer: string): Record<string, string> {
   return headers
 }
 
+const WEB_DESKTOP_USER_AGENT =
+  "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.2 Safari/605.1.15"
+
+const WEB_CSRF_TTL_MS = 15 * 60 * 1000
+let cachedWebCsrf: { cookie: string; token: string; fetchedAt: number } | null = null
+
+export function clearWebCsrfTokenCache(): void {
+  cachedWebCsrf = null
+}
+
+function extractCsrfTokenFromHtml(html: string): string | null {
+  if (!html) return null
+  // 1. 桌面页 <meta name="global-data" id="meta-global-data" content="{&quot;token&quot;:&quot;...&quot;...}">
+  const metaEncoded = html.match(/&quot;token&quot;\s*:\s*&quot;([a-zA-Z0-9_-]{16,128})&quot;/)
+  if (metaEncoded?.[1]) return metaEncoded[1]
+  // 2. 转义 JSON 中的 \"token\":\"...\"（Next.js / RSC payload）
+  const escapedToken = html.match(/\\"token\\"\s*:\s*\\"([a-zA-Z0-9_-]{16,128})\\"/)
+  if (escapedToken?.[1]) return escapedToken[1]
+  // 3. 非转义 JSON 中的 "token":"..."
+  const jsonToken = html.match(/"token"\s*:\s*"([a-zA-Z0-9_-]{16,128})"/)
+  if (jsonToken?.[1]) return jsonToken[1]
+  // 4. 兼容旧版页面 pixiv.context.token = "..."
+  const legacyToken = html.match(/pixiv\.context\.token\s*=\s*["']([a-zA-Z0-9_-]{16,128})["']/)
+  if (legacyToken?.[1]) return legacyToken[1]
+  return null
+}
+
+/**
+ * 提取并缓存 Pixiv 网页版写接口所需的 x-csrf-token（强依赖有效 session.webCookie）
+ */
+export async function fetchWebCsrfToken(forceRefresh = false): Promise<string | null> {
+  const cookie = session.webCookie?.trim()
+  if (!cookie) {
+    console.log("[WebBookmark] fetchWebCsrfToken: no webCookie")
+    return null
+  }
+  if (
+    !forceRefresh &&
+    cachedWebCsrf &&
+    cachedWebCsrf.cookie === cookie &&
+    Date.now() - cachedWebCsrf.fetchedAt < WEB_CSRF_TTL_MS
+  ) {
+    return cachedWebCsrf.token
+  }
+
+  const origin = getWebOrigin()
+  const uid = session.userID
+  const candidateUrls = uid
+    ? [`${origin}/users/${uid}/bookmarks/artworks`, `${origin}/`]
+    : [`${origin}/bookmark.php`, `${origin}/`]
+
+  for (const pageUrl of candidateUrls) {
+    try {
+      const html = await apiGetPublicText(
+        pageUrl,
+        getAllowedWebOrigins(),
+        "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        {
+          ...getWebHeaders(`${origin}/`),
+          "User-Agent": WEB_DESKTOP_USER_AGENT,
+        }
+      )
+      const token = extractCsrfTokenFromHtml(html)
+      if (token) {
+        cachedWebCsrf = { cookie, token, fetchedAt: Date.now() }
+        return token
+      }
+      console.log(
+        "[WebBookmark] fetchWebCsrfToken miss:",
+        pageUrl,
+        "htmlLen:",
+        html.length,
+        "hasGlobalData:",
+        html.includes("global-data"),
+        "hasTokenWord:",
+        html.includes("token")
+      )
+    } catch (err: any) {
+      console.log("[WebBookmark] fetchWebCsrfToken failed:", pageUrl, err?.status, err?.message ?? err)
+    }
+  }
+  return null
+}
+
+/**
+ * 按当前列表位置索引区间，通过 Web 收藏列表接口精准解析选中作品的 bookmarkId 映射（适配上万条收藏）。
+ * 仅在已同步 Web Cookie 时执行；未命中或 Cookie 失效时返回空 Map 或部分映射，供上层自动回退 App API。
+ */
+export async function resolveWebBookmarkIds(params: {
+  userID: number
+  kind: "illustration" | "novel"
+  restrict: Visibility
+  tag?: string | null
+  targetIds: ReadonlyArray<number>
+  indexHints?: ReadonlyArray<number>
+}): Promise<Map<number, string>> {
+  const result = new Map<number, string>()
+  const cookie = session.webCookie?.trim()
+  if (!cookie || params.targetIds.length === 0) return result
+
+  const targetSet = new Set(params.targetIds)
+  const origin = getWebOrigin()
+  const domain = params.kind === "novel" ? "novels" : "illusts"
+  const rest = params.restrict === "private" ? "hide" : "show"
+  const tagParam = encodeURIComponent(params.tag ?? "")
+  const referer = `${origin}/users/${params.userID}/bookmarks/${params.kind === "novel" ? "novels" : "artworks"}`
+
+  const validHints = (params.indexHints ?? []).filter((n) => Number.isFinite(n) && n >= 0)
+  const minIdx = validHints.length > 0 ? Math.min(...validHints) : 0
+  const maxIdx = validHints.length > 0 ? Math.max(...validHints) : 47
+
+  // Pixiv 网页收藏接口单页标准上限为 48；从 minIdx 前留 8 条缓冲，按 48 条每窗扫描覆盖至 maxIdx + 16
+  const startOffset = Math.max(0, minIdx - 8)
+  const endOffset = maxIdx + 16
+  const pageLimit = 48
+  const maxWindows = 6
+  let offset = startOffset
+
+  for (let w = 0; w < maxWindows && result.size < targetSet.size; w++) {
+    const url = `${origin}/ajax/user/${params.userID}/${domain}/bookmarks?tag=${tagParam}&offset=${offset}&limit=${pageLimit}&rest=${rest}&lang=zh`
+
+    try {
+      const json = await apiGetPublicJson<{
+        error: boolean
+        message?: string
+        body?: { works?: Array<{ id?: string | number; bookmarkData?: { id?: string | number } | null }> }
+      }>(url, getAllowedWebOrigins(), {
+        ...getWebHeaders(referer),
+        "User-Agent": WEB_DESKTOP_USER_AGENT,
+      })
+
+      if (json?.error !== false) {
+        console.log("[WebBookmark] resolveWebBookmarkIds api error:", json?.message ?? "unknown", "offset:", offset)
+        break
+      }
+
+      const works = Array.isArray(json.body?.works) ? json.body.works : []
+      for (const work of works) {
+        const wid = Number(work?.id)
+        const bid = work?.bookmarkData?.id != null ? String(work.bookmarkData.id).trim() : ""
+        if (wid > 0 && bid && targetSet.has(wid)) {
+          result.set(wid, bid)
+        }
+      }
+
+      if (works.length < pageLimit) break
+      offset += works.length
+      if (offset > endOffset + pageLimit) break
+    } catch (err: any) {
+      console.log("[WebBookmark] resolveWebBookmarkIds failed:", err?.status, err?.message ?? err)
+      break
+    }
+  }
+
+  return result
+}
+
+const WEB_BATCH_CHUNK_SIZE = 50
+
+async function postWebBookmarkBatch(params: {
+  kind: "illustration" | "novel"
+  action: "add_tags" | "remove_tags" | "edit_restrict" | "remove"
+  buildPayload: (chunkIds: string[]) => Record<string, unknown>
+  bookmarkIds: ReadonlyArray<string>
+}): Promise<boolean> {
+  const cleanIds = params.bookmarkIds.map((id) => id.trim()).filter(Boolean)
+  if (cleanIds.length === 0) return true
+
+  const origin = getWebOrigin()
+  const uid = session.userID
+  const domain = params.kind === "novel" ? "novels" : "illusts"
+  const url = `${origin}/ajax/${domain}/bookmarks/${params.action}`
+  const referer = uid
+    ? `${origin}/users/${uid}/bookmarks/${params.kind === "novel" ? "novels" : "artworks"}`
+    : `${origin}/bookmark.php`
+
+  let csrfToken = await fetchWebCsrfToken(false)
+  if (!csrfToken) return false
+
+  for (let i = 0; i < cleanIds.length; i += WEB_BATCH_CHUNK_SIZE) {
+    const chunk = cleanIds.slice(i, i + WEB_BATCH_CHUNK_SIZE)
+    const payload = params.buildPayload(chunk)
+
+    const sendWithToken = async (token: string) =>
+      apiPostWebJson(url, payload, getAllowedWebOrigins(), {
+        ...getWebHeaders(referer),
+        "User-Agent": WEB_DESKTOP_USER_AGENT,
+        Origin: origin,
+        "x-csrf-token": token,
+      })
+
+    try {
+      await sendWithToken(csrfToken)
+    } catch (err: any) {
+      // 若可能是 CSRF Token 过期导致 400/403，清缓存重取一次 Token 后重试本批次
+      if (err instanceof PixivError && (err.status === 400 || err.status === 403)) {
+        const refreshed = await fetchWebCsrfToken(true)
+        if (refreshed && refreshed !== csrfToken) {
+          csrfToken = refreshed
+          await sendWithToken(csrfToken)
+          continue
+        }
+      }
+      throw err
+    }
+  }
+
+  return true
+}
+
+/** Pixiv 网页版批量追加多个标签：POST /ajax/{illusts|novels}/bookmarks/add_tags */
+export async function webAddBookmarkTags(
+  kind: "illustration" | "novel",
+  bookmarkIds: ReadonlyArray<string>,
+  tags: ReadonlyArray<string>
+): Promise<boolean> {
+  const cleanTags = tags.map((t) => t.trim()).filter(Boolean).slice(0, 10)
+  if (cleanTags.length === 0) return true
+  return postWebBookmarkBatch({
+    kind,
+    action: "add_tags",
+    bookmarkIds,
+    buildPayload: (chunkIds) => ({ tags: cleanTags, bookmarkIds: chunkIds }),
+  })
+}
+
+/** Pixiv 网页版批量移除指定标签：POST /ajax/{illusts|novels}/bookmarks/remove_tags */
+export async function webRemoveBookmarkTags(
+  kind: "illustration" | "novel",
+  bookmarkIds: ReadonlyArray<string>,
+  removeTags: ReadonlyArray<string>
+): Promise<boolean> {
+  const cleanTags = removeTags.map((t) => t.trim()).filter(Boolean)
+  if (cleanTags.length === 0) return true
+  return postWebBookmarkBatch({
+    kind,
+    action: "remove_tags",
+    bookmarkIds,
+    buildPayload: (chunkIds) => ({ removeTags: cleanTags, bookmarkIds: chunkIds }),
+  })
+}
+
+/** Pixiv 网页版批量切换公开/私密：POST /ajax/{illusts|novels}/bookmarks/edit_restrict */
+export async function webEditBookmarkRestrict(
+  kind: "illustration" | "novel",
+  bookmarkIds: ReadonlyArray<string>,
+  restrict: Visibility
+): Promise<boolean> {
+  return postWebBookmarkBatch({
+    kind,
+    action: "edit_restrict",
+    bookmarkIds,
+    buildPayload: (chunkIds) => ({ bookmarkIds: chunkIds, bookmarkRestrict: restrict }),
+  })
+}
+
+/** Pixiv 网页版批量取消收藏：POST /ajax/{illusts|novels}/bookmarks/remove */
+export async function webRemoveBookmarks(
+  kind: "illustration" | "novel",
+  bookmarkIds: ReadonlyArray<string>
+): Promise<boolean> {
+  return postWebBookmarkBatch({
+    kind,
+    action: "remove",
+    bookmarkIds,
+    buildPayload: (chunkIds) => ({ bookmarkIds: chunkIds }),
+  })
+}
+
 export { isPixivCookieDomain, clearPixivWebCookies }
 
 export async function syncWebCookies(): Promise<boolean> {
@@ -778,6 +1048,7 @@ export async function syncWebCookies(): Promise<boolean> {
         .map(([name, val]) => `${name}=${val}`)
         .join("; ")
       session.updateWebCookie(cookieStr)
+      clearWebCsrfTokenCache()
       return true
     }
     return false
@@ -1760,12 +2031,12 @@ export async function addNovelBookmark(
   accessToken: string,
   tags: string[] = []
 ): Promise<void> {
-  const form: Record<string, string> = {
+  const form: Record<string, string | string[]> = {
     novel_id: String(id),
     restrict,
   }
   const clean = tags.map((tag) => tag.trim()).filter((tag) => tag.length > 0)
-  if (clean.length > 0) form["tags[]"] = clean.join(" ")
+  if (clean.length > 0) form["tags[]"] = clean
   await apiPost("/v2/novel/bookmark/add", form, accessToken)
   notifyNovelBookmarkChanged(id, true, restrict, clean)
 }

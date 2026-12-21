@@ -630,21 +630,35 @@ export function updateNovelHistoryBookmark(id: number, isBookmarked: boolean): v
 }
 
 export function removeHistoryEntry(kind: HistoryEntry["kind"], id: number): void {
+  removeHistoryEntries(kind, [id])
+}
+
+export function removeHistoryEntries(
+  kind: HistoryEntry["kind"],
+  ids: ReadonlyArray<number>
+): void {
+  const idSet = new Set(ids.filter((id) => typeof id === "number" && id > 0))
+  if (idSet.size === 0) return
+
   if (kind === "novel") {
     const list = loadKindEntries("novel") as NovelHistoryEntry[]
-    const next = list.filter((e) => e.novel.id !== id)
+    const next = list.filter((e) => !idSet.has(e.novel.id))
     if (next.length !== list.length) {
       commitKind("novel", next, true)
     }
-    clearNovelProgress(id)
-    recordTombstone("novel", id)
+    for (const id of idSet) {
+      clearNovelProgress(id)
+      recordTombstone("novel", id)
+    }
   } else {
     for (const k of ["illustration", "manga"] as const) {
       const list = loadKindEntries(k) as IllustrationHistoryEntry[]
-      const next = list.filter((e) => e.illustration.id !== id)
+      const next = list.filter((e) => !idSet.has(e.illustration.id))
       if (next.length !== list.length) {
         commitKind(k, next, true)
-        recordTombstone(k, id)
+        for (const id of idSet) {
+          recordTombstone(k, id)
+        }
       }
     }
   }

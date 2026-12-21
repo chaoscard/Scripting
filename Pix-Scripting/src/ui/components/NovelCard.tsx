@@ -82,6 +82,12 @@ export function NovelCard(props: {
   contextMenu?: any
   /** 隐藏长按菜单的「查看主页」（用于用户主页自身的作品流，避免重复压入同一页） */
   hideViewProfile?: boolean
+  /** 多选模式：点击卡片切换勾选态，并复用分栏选中边框指示器 */
+  selectionMode?: boolean
+  multiSelected?: boolean
+  onToggleSelect?: () => void
+  /** 长按菜单中「选择更多」入口；传入时自动注入 */
+  onEnterSelection?: () => void
 }) {
   const {
     novel,
@@ -94,6 +100,10 @@ export function NovelCard(props: {
     showSeriesTitle = true,
     contextMenu,
     hideViewProfile = false,
+    selectionMode = false,
+    multiSelected = false,
+    onToggleSelect,
+    onEnterSelection,
   } = props
 
   if (markerPage != null && markerPage > 0) {
@@ -128,7 +138,7 @@ export function NovelCard(props: {
   const [showBookmarkDetail, setShowBookmarkDetail] = useState(false)
   const { isItemActive } = useDualRoute()
   const { getSource } = useNavigationZoom()
-  const isSelected = isItemActive("novel", novel.id)
+  const isSelected = selectionMode ? Boolean(multiSelected) : isItemActive("novel", novel.id)
   const [isAppeared, setIsAppeared] = useState(false)
 
   const handleAppear = useCallback(() => {
@@ -279,10 +289,26 @@ export function NovelCard(props: {
     void ShareSheet.present([shareUrl])
   }
 
+  const handleToggleSelect = useCallback(() => {
+    triggerHaptic("selection")
+    onToggleSelect?.()
+  }, [onToggleSelect])
+
   const resolvedContextMenu = useMemo(() => {
+    if (selectionMode) return undefined
     const authorId = novel.user?.id
     const defaultMenuItems = (
       <Group>
+        {onEnterSelection ? (
+          <Button
+            title="选择更多"
+            systemImage="checkmark.circle"
+            action={() => {
+              triggerHaptic("selection")
+              onEnterSelection()
+            }}
+          />
+        ) : null}
         <Button
           title={downloadingEpub ? "下载中…" : "下载小说"}
           systemImage={downloadingEpub ? "square.and.arrow.down.fill" : "square.and.arrow.down"}
@@ -358,7 +384,116 @@ export function NovelCard(props: {
     seriesID,
     contextMenu,
     hideViewProfile,
+    selectionMode,
+    onEnterSelection,
   ])
+
+  const cardBody = (
+    <HStack
+      spacing={6}
+      padding={6}
+      onAppear={handleAppear}
+      alignment="top"
+      glassEffect={appGlass({ type: "rect", cornerRadius: 14 })}
+      shadow={isSelected ? shadowSelected : shadowCard}
+      overlay={
+        isSelected ? (
+          <RoundedRectangle
+            cornerRadius={14}
+            stroke={{
+              shapeStyle: "accentColor",
+              strokeStyle: { lineWidth: 2.5 },
+            }}
+            frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+          />
+        ) : undefined
+      }
+      frame={{ maxWidth: "infinity" }}
+    >
+      <ZStack
+        frame={{ width: 68, height: 96 }}
+        clipShape={{ type: "rect", cornerRadius: 8 }}
+        matchedTransitionSource={selectionMode ? undefined : getSource(`novel:${novel.id}`)}
+      >
+        <CachedImage
+          url={coverURL}
+          aspectRatioValue={0.71}
+          centerCropAspect={0.71}
+          cornerRadius={0}
+          contentMode="fill"
+          priority={effectivePriority}
+          isSprint={isSprint || priority === 0}
+          frame={{ width: 68, height: 96 }}
+        />
+      </ZStack>
+      <VStack
+        alignment="leading"
+        spacing={4}
+        frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+      >
+        {showSeriesTitle && seriesTitle ? (
+          <Text
+            font="caption2"
+            foregroundStyle="secondaryLabel"
+            lineLimit={1}
+            frame={{ maxWidth: "infinity", alignment: "leading" }}
+          >
+            {seriesTitle}
+          </Text>
+        ) : null}
+        <Text
+          font="subheadline"
+          fontWeight="semibold"
+          multilineTextAlignment="leading"
+          frame={{ maxWidth: "infinity", alignment: "leading" }}
+        >
+          {novel.title}
+        </Text>
+        <FlowLayout horizontalSpacing={4} verticalSpacing={2}>
+          {novel.tags.map((tag) => (
+            <Text
+              key={tag.name}
+              font="caption2"
+              foregroundStyle="secondaryLabel"
+              lineLimit={1}
+            >
+              #{tag.name}
+            </Text>
+          ))}
+        </FlowLayout>
+        <Spacer />
+        <HStack frame={{ maxWidth: "infinity" }}>
+          <Text font="caption2" foregroundStyle="secondaryLabel" lineLimit={1}>
+            {novel.user.name}
+          </Text>
+          <Spacer />
+        </HStack>
+        <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
+          <NovelStatItem icon="eye" text={formatNumber(novel.total_view)} />
+          <NovelStatItem icon="heart" text={formatNumber(novel.total_bookmarks)} />
+          {novel.text_length != null ? (
+            <NovelStatItem
+              icon="character.cursor.ibeam"
+              text={formatWordCount(novel.text_length)}
+            />
+          ) : null}
+          {showEpisodeNumber && episodeNumber != null ? (
+            <NovelStatItem text={`第${episodeNumber}话`} />
+          ) : null}
+          {markerPage != null && markerPage > 0 ? (
+            <NovelStatItem
+              icon="book.pages"
+              text={`第 ${markerPage} 页`}
+              foregroundStyle="systemBlue"
+              spacing={3}
+            />
+          ) : null}
+          {footerText ? <NovelStatItem text={footerText} /> : null}
+          <Spacer />
+        </HStack>
+      </VStack>
+    </HStack>
+  )
 
   return (
     <ZStack
@@ -381,131 +516,36 @@ export function NovelCard(props: {
       }
     >
       <ZStack alignment="bottomTrailing" frame={{ maxWidth: "infinity" }}>
-        <AppNavigationLink value={`novel:${novel.id}`} contextMenu={resolvedContextMenu}>
-          <HStack
-            spacing={6}
-            padding={6}
-            onAppear={handleAppear}
-            alignment="top"
-            glassEffect={appGlass({ type: "rect", cornerRadius: 14 })}
-            shadow={isSelected ? shadowSelected : shadowCard}
-            overlay={
-              isSelected ? (
-                <RoundedRectangle
-                  cornerRadius={14}
-                  stroke={{
-                    shapeStyle: "accentColor",
-                    strokeStyle: { lineWidth: 2.5 },
-                  }}
-                  frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-                />
-              ) : undefined
-            }
-            frame={{ maxWidth: "infinity" }}
-          >
-            <ZStack
-              frame={{ width: 68, height: 96 }}
-              clipShape={{ type: "rect", cornerRadius: 8 }}
-              matchedTransitionSource={getSource(`novel:${novel.id}`)}
-            >
-              <CachedImage
-                url={coverURL}
-                aspectRatioValue={0.71}
-                centerCropAspect={0.71}
-                cornerRadius={0}
-                contentMode="fill"
-                priority={effectivePriority}
-                isSprint={isSprint || priority === 0}
-                frame={{ width: 68, height: 96 }}
+        {selectionMode ? (
+          <Button buttonStyle="plain" frame={{ maxWidth: "infinity" }} action={handleToggleSelect}>
+            {cardBody}
+          </Button>
+        ) : (
+          <AppNavigationLink value={`novel:${novel.id}`} contextMenu={resolvedContextMenu}>
+            {cardBody}
+          </AppNavigationLink>
+        )}
+        {!selectionMode ? (
+          <BookmarkButton
+            bookmarked={bookmarked}
+            disabled={bookmarkBusy}
+            onTap={() => void toggleNovelBookmark()}
+            onLongPress={handleNovelBookmarkLongPress}
+            sheetContent={
+              <BookmarkDetailSheet
+                item={novel}
+                bookmarked={bookmarked}
+                loadDetail={(token) => novelBookmarkDetail(novel.id, token)}
+                loadTags={(restrict, token) => novelBookmarkTags(restrict, token)}
+                save={(restrict, tags, token) => addNovelBookmark(novel.id, restrict, token, tags)}
+                onSaved={() => setBookmarked(true)}
+                onClose={() => setShowBookmarkDetail(false)}
               />
-            </ZStack>
-            <VStack
-              alignment="leading"
-              spacing={4}
-              frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-            >
-              {showSeriesTitle && seriesTitle ? (
-                <Text
-                  font="caption2"
-                  foregroundStyle="secondaryLabel"
-                  lineLimit={1}
-                  frame={{ maxWidth: "infinity", alignment: "leading" }}
-                >
-                  {seriesTitle}
-                </Text>
-              ) : null}
-              <Text
-                font="subheadline"
-                fontWeight="semibold"
-                multilineTextAlignment="leading"
-                frame={{ maxWidth: "infinity", alignment: "leading" }}
-              >
-                {novel.title}
-              </Text>
-              <FlowLayout horizontalSpacing={4} verticalSpacing={2}>
-                {novel.tags.map((tag) => (
-                  <Text
-                    key={tag.name}
-                    font="caption2"
-                    foregroundStyle="secondaryLabel"
-                    lineLimit={1}
-                  >
-                    #{tag.name}
-                  </Text>
-                ))}
-              </FlowLayout>
-              <Spacer />
-              <HStack frame={{ maxWidth: "infinity" }}>
-                <Text font="caption2" foregroundStyle="secondaryLabel" lineLimit={1}>
-                  {novel.user.name}
-                </Text>
-                <Spacer />
-              </HStack>
-              <HStack spacing={8} frame={{ maxWidth: "infinity" }}>
-                <NovelStatItem icon="eye" text={formatNumber(novel.total_view)} />
-                <NovelStatItem icon="heart" text={formatNumber(novel.total_bookmarks)} />
-                {novel.text_length != null ? (
-                  <NovelStatItem
-                    icon="character.cursor.ibeam"
-                    text={formatWordCount(novel.text_length)}
-                  />
-                ) : null}
-                {showEpisodeNumber && episodeNumber != null ? (
-                  <NovelStatItem text={`第${episodeNumber}话`} />
-                ) : null}
-                {markerPage != null && markerPage > 0 ? (
-                  <NovelStatItem
-                    icon="book.pages"
-                    text={`第 ${markerPage} 页`}
-                    foregroundStyle="systemBlue"
-                    spacing={3}
-                  />
-                ) : null}
-                {footerText ? <NovelStatItem text={footerText} /> : null}
-                <Spacer />
-              </HStack>
-            </VStack>
-          </HStack>
-        </AppNavigationLink>
-        <BookmarkButton
-          bookmarked={bookmarked}
-          disabled={bookmarkBusy}
-          onTap={() => void toggleNovelBookmark()}
-          onLongPress={handleNovelBookmarkLongPress}
-          sheetContent={
-            <BookmarkDetailSheet
-              item={novel}
-              bookmarked={bookmarked}
-              loadDetail={(token) => novelBookmarkDetail(novel.id, token)}
-              loadTags={(restrict, token) => novelBookmarkTags(restrict, token)}
-              save={(restrict, tags, token) => addNovelBookmark(novel.id, restrict, token, tags)}
-              onSaved={() => setBookmarked(true)}
-              onClose={() => setShowBookmarkDetail(false)}
-            />
-          }
-          sheetPresented={showBookmarkDetail}
-          onSheetChanged={setShowBookmarkDetail}
-        />
+            }
+            sheetPresented={showBookmarkDetail}
+            onSheetChanged={setShowBookmarkDetail}
+          />
+        ) : null}
       </ZStack>
     </ZStack>
   )

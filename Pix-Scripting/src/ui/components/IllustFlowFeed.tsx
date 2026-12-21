@@ -46,6 +46,11 @@ export interface IllustFlowFeedProps {
   bottomInset?: number
   /** 透传给卡片：隐藏「查看主页」（用户主页自身的作品流用） */
   hideViewProfile?: boolean
+  /** 多选模式：复用 iPad 分栏选中边框指示器，点击卡片切换勾选态 */
+  selectionMode?: boolean
+  selectedIds?: ReadonlySet<number>
+  onToggleSelect?: (illust: PixivIllustration) => void
+  onEnterSelection?: (illust: PixivIllustration) => void
 }
 
 function distributeFlowItems(
@@ -134,6 +139,10 @@ export function IllustFlowFeed(props: IllustFlowFeedProps) {
           footerText={props.footerTextOf?.(illust, index)}
           contextMenu={props.contextMenuOf?.(illust, index)}
           hideViewProfile={props.hideViewProfile}
+          selectionMode={props.selectionMode}
+          multiSelected={props.selectionMode ? Boolean(props.selectedIds?.has(illust.id)) : false}
+          onToggleSelect={props.onToggleSelect ? () => props.onToggleSelect?.(illust) : undefined}
+          onEnterSelection={props.onEnterSelection ? () => props.onEnterSelection?.(illust) : undefined}
         />
       )
       const triggerView = props.hasMore && triggerAnchor ? (
@@ -170,6 +179,10 @@ export function IllustFlowFeed(props: IllustFlowFeedProps) {
       props.footerTextOf,
       props.contextMenuOf,
       props.hideViewProfile,
+      props.selectionMode,
+      props.selectedIds,
+      props.onToggleSelect,
+      props.onEnterSelection,
     ]
   )
 
@@ -192,6 +205,10 @@ export function IllustFlowFeed(props: IllustFlowFeedProps) {
           footerText={props.footerTextOf?.(heroItem, 0)}
           contextMenu={props.contextMenuOf?.(heroItem, 0)}
           hideViewProfile={props.hideViewProfile}
+          selectionMode={props.selectionMode}
+          multiSelected={props.selectionMode ? Boolean(props.selectedIds?.has(heroItem.id)) : false}
+          onToggleSelect={props.onToggleSelect ? () => props.onToggleSelect?.(heroItem) : undefined}
+          onEnterSelection={props.onEnterSelection ? () => props.onEnterSelection?.(heroItem) : undefined}
         />
       </VStack>
     )
@@ -203,6 +220,10 @@ export function IllustFlowFeed(props: IllustFlowFeedProps) {
     props.footerTextOf,
     props.contextMenuOf,
     props.hideViewProfile,
+    props.selectionMode,
+    props.selectedIds,
+    props.onToggleSelect,
+    props.onEnterSelection,
   ])
 
   return (

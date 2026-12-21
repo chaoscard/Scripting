@@ -1,5 +1,7 @@
 import {
+  Button,
   Device,
+  Group,
   HStack,
   NavigationLink,
   Rectangle,
@@ -9,6 +11,7 @@ import {
   Text,
   VStack,
   ZStack,
+  useCallback,
   useMemo,
   useState,
   type CommonViewProps,
@@ -22,6 +25,7 @@ import { TagChip } from "./TagChip"
 import { useLayoutMetrics } from "../Hooks"
 import { recordPixivisionCoverUrl } from "../../image/imageLoader"
 import { loadSettings } from "../../store/settings"
+import { triggerHaptic } from "../../platform/haptics"
 import type { PixivisionArticle } from "../../types"
 
 const FLOW_HORIZONTAL_PADDING = 12
@@ -34,14 +38,62 @@ export function PixivisionCard(props: {
   priority?: number
   isSprint?: boolean
   contextMenu?: CommonViewProps["contextMenu"]
+  selectionMode?: boolean
+  multiSelected?: boolean
+  onToggleSelect?: () => void
+  onEnterSelection?: () => void
 }) {
-  const { article, cardWidth: customCardWidth, onAppear, priority, isSprint, contextMenu } = props
+  const {
+    article,
+    cardWidth: customCardWidth,
+    onAppear,
+    priority,
+    isSprint,
+    contextMenu,
+    selectionMode = false,
+    multiSelected = false,
+    onToggleSelect,
+    onEnterSelection,
+  } = props
   const { width: screenWidth } = useLayoutMetrics()
   const [isAppeared, setIsAppeared] = useState(false)
   const { isItemActive } = useDualRoute()
   const { getSource } = useNavigationZoom()
-  const isSelected = isItemActive("pixivision", article.id)
+  const isSelected = selectionMode ? Boolean(multiSelected) : isItemActive("pixivision", article.id)
   const targetCardWidth = customCardWidth ?? Math.floor(screenWidth - FLOW_HORIZONTAL_PADDING * 2)
+
+  const handleToggleSelect = useCallback(() => {
+    triggerHaptic("selection")
+    onToggleSelect?.()
+  }, [onToggleSelect])
+
+  const resolvedContextMenu = useMemo(() => {
+    if (selectionMode) return undefined
+    if (!onEnterSelection) return contextMenu
+    const selectMoreItem = (
+      <Button
+        title="选择更多"
+        systemImage="checkmark.circle"
+        action={() => {
+          triggerHaptic("selection")
+          onEnterSelection()
+        }}
+      />
+    )
+    if (!contextMenu) {
+      return { menuItems: <Group>{selectMoreItem}</Group> }
+    }
+    const existingItems = (contextMenu as any).menuItems ?? contextMenu
+    return {
+      ...(contextMenu as any),
+      menuItems: (
+        <Group>
+          {existingItems}
+          {selectMoreItem}
+        </Group>
+      ),
+    }
+  }, [selectionMode, contextMenu, onEnterSelection])
 
   const handleAppear = () => {
     if (!isAppeared) setIsAppeared(true)
@@ -78,7 +130,7 @@ export function PixivisionCard(props: {
         onAppear={handleAppear}
         padding={4}
         glassEffect={appGlass({ type: "rect", cornerRadius: 16 })}
-        contextMenu={contextMenu}
+        contextMenu={resolvedContextMenu}
         shadow={isSelected ? shadowSelected : shadowCard}
         overlay={
           isSelected ? (
@@ -98,29 +150,54 @@ export function PixivisionCard(props: {
       >
         {/* 1. 封面图片区（完全遵循先画框后绘图规范，支持自适应比例与零布局跳动） */}
         <ZStack alignment="bottomTrailing" frame={cardFrame}>
-          <AppNavigationLink value={`pixivision:${article.id}`} frame={cardFrame}>
-            <ZStack alignment="topLeading" frame={cardFrame}>
-              <ZStack
-                alignment="topLeading"
-                frame={imageFrame}
-                clipShape={{ type: "rect", cornerRadius: 12 }}
-                clipped={true}
-                matchedTransitionSource={getSource(`pixivision:${article.id}`)}
-              >
-                <CachedImage
-                  url={article.imageURL}
-                  aspectRatioValue={imageRatio}
-                  centerCropAspect={imageRatio}
-                  cropAnchor="top"
-                  contentMode="fill"
-                  cornerRadius={12}
+          {selectionMode ? (
+            <Button buttonStyle="plain" frame={cardFrame} action={handleToggleSelect}>
+              <ZStack alignment="topLeading" frame={cardFrame}>
+                <ZStack
+                  alignment="topLeading"
                   frame={imageFrame}
-                  priority={effectivePriority}
-                  isSprint={isSprint || priority === 0}
-                />
+                  clipShape={{ type: "rect", cornerRadius: 12 }}
+                  clipped={true}
+                >
+                  <CachedImage
+                    url={article.imageURL}
+                    aspectRatioValue={imageRatio}
+                    centerCropAspect={imageRatio}
+                    cropAnchor="top"
+                    contentMode="fill"
+                    cornerRadius={12}
+                    frame={imageFrame}
+                    priority={effectivePriority}
+                    isSprint={isSprint || priority === 0}
+                  />
+                </ZStack>
               </ZStack>
-            </ZStack>
-          </AppNavigationLink>
+            </Button>
+          ) : (
+            <AppNavigationLink value={`pixivision:${article.id}`} frame={cardFrame}>
+              <ZStack alignment="topLeading" frame={cardFrame}>
+                <ZStack
+                  alignment="topLeading"
+                  frame={imageFrame}
+                  clipShape={{ type: "rect", cornerRadius: 12 }}
+                  clipped={true}
+                  matchedTransitionSource={getSource(`pixivision:${article.id}`)}
+                >
+                  <CachedImage
+                    url={article.imageURL}
+                    aspectRatioValue={imageRatio}
+                    centerCropAspect={imageRatio}
+                    cropAnchor="top"
+                    contentMode="fill"
+                    cornerRadius={12}
+                    frame={imageFrame}
+                    priority={effectivePriority}
+                    isSprint={isSprint || priority === 0}
+                  />
+                </ZStack>
+              </ZStack>
+            </AppNavigationLink>
+          )}
         </ZStack>
 
         {/* 2. 分类与发布日期 */}
@@ -143,24 +220,40 @@ export function PixivisionCard(props: {
         </HStack>
 
         {/* 3. 特辑标题 */}
-        <AppNavigationLink value={`pixivision:${article.id}`}>
-          <Text
-            font="headline"
-            fontWeight="bold"
-            lineLimit={2}
-            multilineTextAlignment="leading"
-            padding={{ horizontal: 6, bottom: article.tags?.length ? 2 : 6 }}
-            frame={{ maxWidth: "infinity", alignment: "leading" }}
-          >
-            {article.title}
-          </Text>
-        </AppNavigationLink>
+        {selectionMode ? (
+          <Button buttonStyle="plain" action={handleToggleSelect}>
+            <Text
+              font="headline"
+              fontWeight="bold"
+              lineLimit={2}
+              multilineTextAlignment="leading"
+              padding={{ horizontal: 6, bottom: article.tags?.length ? 2 : 6 }}
+              frame={{ maxWidth: "infinity", alignment: "leading" }}
+            >
+              {article.title}
+            </Text>
+          </Button>
+        ) : (
+          <AppNavigationLink value={`pixivision:${article.id}`}>
+            <Text
+              font="headline"
+              fontWeight="bold"
+              lineLimit={2}
+              multilineTextAlignment="leading"
+              padding={{ horizontal: 6, bottom: article.tags?.length ? 2 : 6 }}
+              frame={{ maxWidth: "infinity", alignment: "leading" }}
+            >
+              {article.title}
+            </Text>
+          </AppNavigationLink>
+        )}
 
         {/* 4. 特辑标签 */}
         {article.tags && article.tags.length > 0 ? (
           <ScrollView
             axes="horizontal"
             frame={{ maxWidth: "infinity", alignment: "leading" }}
+            allowsHitTesting={!selectionMode}
           >
             <HStack spacing={4} padding={{ horizontal: 6, bottom: 4 }}>
               {article.tags.map((tag) => {
