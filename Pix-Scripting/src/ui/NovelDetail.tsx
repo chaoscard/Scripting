@@ -209,17 +209,17 @@ export function NovelDetailView(props: { novelID: number }) {
   )
   const [totalPages, setTotalPages] = useState(1)
   const [chapters, setChapters] = useState<NovelChapterEntry[]>([])
-  // 目录条目：有 [chapter:] 就按章节；只有 [newpage] 的小说退化为按页（标题直接用「第 N 页」）。
+  // 目录条目：有 [chapter:] 就按章节（包含不含 [newpage] 的单页分章小说）；
+  // 只有 [newpage] 的多页小说退化为按页（标题直接用「第 N 页」）。
   // 必须放在任何提前 return（loading / error）之前，否则 hook 顺序会变。
   const tocItems = useMemo(() => {
-    // 改动范围只在多页小说：单页小说即使写了 [chapter:] 也不出现目录
-    if (totalPages <= 1) return []
     if (chapters.length > 0) {
       return chapters.map((chapter, index) => ({
         id: chapter.id,
         label: `${index + 1}. ${formatPixivRubyText(chapter.title)}`,
       }))
     }
+    if (totalPages <= 1) return []
     return Array.from({ length: totalPages }, (_, index) => ({
       id: `page-${index + 1}`,
       label: `第 ${index + 1} 页`,
@@ -992,7 +992,7 @@ export function NovelDetailView(props: { novelID: number }) {
     )
   }
 
-  // 目录按钮：接管原沉浸阅读浮球的位置，只在多页小说且目录非空时出现
+  // 目录按钮：接管原沉浸阅读浮球的位置，在存在章节目录或分页目录时出现
   function renderTOCButton() {
     if (!current || tocItems.length === 0) return null
 
