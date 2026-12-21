@@ -15,7 +15,7 @@ const PERMISSION_GUIDE_STORAGE_KEY = "pix_permission_guide_granted_v2"
 
 let allPermissionsPromise: Promise<ScriptingApi[]> | null = null
 
-function hasFileSystemAccessNow(): boolean {
+export function hasFileSystemAccessNow(): boolean {
   try {
     // existsSync 不触发权限校验；readDirectorySync 为同步只读校验，无权限时会立即抛错且不抢弹系统框
     FileManager.readDirectorySync(FileManager.documentsDirectory, false)
@@ -51,15 +51,25 @@ async function requestAccessBatch(
   label: string,
   apis: ScriptingApi[]
 ): Promise<ScriptingApi[]> {
+  const env = typeof Script !== "undefined" ? String(Script.env) : "unknown"
   if (typeof Script.requestAccess !== "function") {
+    console.log(`[Permissions:${label}] env=${env} Script.requestAccess unavailable`)
     return []
   }
+  const startedAt = Date.now()
   try {
+    console.log(`[Permissions:${label}] env=${env} requesting:`, JSON.stringify(apis))
     const granted = await Script.requestAccess(apis)
-    console.log(`[Permissions:${label}] granted:`, JSON.stringify(granted))
+    console.log(
+      `[Permissions:${label}] env=${env} elapsed=${Date.now() - startedAt}ms granted:`,
+      JSON.stringify(granted)
+    )
     return Array.isArray(granted) ? granted : []
   } catch (err: any) {
-    console.log(`[Permissions:${label}] requestAccess error:`, err?.message ?? err)
+    console.log(
+      `[Permissions:${label}] env=${env} elapsed=${Date.now() - startedAt}ms requestAccess error:`,
+      err?.message ?? err
+    )
     return []
   }
 }

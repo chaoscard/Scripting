@@ -1,4 +1,5 @@
 import {
+  Button,
   ProgressView,
   Script,
   Text,
@@ -7,29 +8,34 @@ import {
   useEffect,
   useRef,
   useState,
+  type Color,
   type VirtualNode,
 } from "scripting"
 import {
+  hasFileSystemAccessNow,
   markPermissionGuideCompleted,
   requestAllScriptPermissions,
 } from "../../platform/permissions"
+import { triggerStandardHaptic } from "../../platform/haptics"
+import { getCachedCustomTint } from "../../store/settings"
 import { DreamyFluidBackground } from "./DreamyBackground"
 import { PermissionGuideSheet } from "./PermissionGuideSheet"
 import { getSessionBrandFont } from "./brandFont"
 import { shadowText } from "./shadow"
 
-type GatePhase = "guide" | "requesting" | "preparing" | "ready"
+type GatePhase = "guide" | "idle" | "requesting" | "denied" | "preparing" | "ready"
 
 function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms))
 }
 
 /**
- * 首次进入脚本的权限引导承接层
+ * 首次进入首页模式的权限引导承接层
  *
- * 在用户点击「同意并申请权限」之前不触发任何 FileManager / settings 读取，
- * 先呈现与启动页一致的梦幻流体光晕背景并拉起权限说明 Sheet；
- * 用户同意后先收起说明 Sheet，再一次性发起全部 5 项权限申请，随后完成存储初始化并切入主界面。
+ * - 遵循 home_screen_default_ui 生命周期约束：绝不调用 Script.exit()，避免首页 Tab 永久卡死。
+ * - 将说明 Sheet 隔离在独立零尺寸宿主节点，并等待 onChanged(false) 确认退场完成后再调用
+ *   Script.requestAccess，规避 iOS Modal 并发冲突。
+ * - 若未获批文件权限，停留在引导页支持直接重试或从「设置 → 脚本权限」手动开启后切回自动进入。
  */
 export function PermissionGateView(props: {
   onPrepareApp: () => Promise<void>
@@ -38,25 +44,46 @@ export function PermissionGateView(props: {
   const { onPrepareApp, renderApp } = props
   const [phase, setPhase] = useState<GatePhase>("guide")
   const [showSheet, setShowSheet] = useState(false)
+  const [sheetSeq, setSheetSeq] = useState(0)
   const showSheetRef = useRef(false)
   const handlingRef = useRef(false)
   const mountedRef = useRef(true)
+  const phaseRef = useRef<GatePhase>("guide")
+  const dismissResolverRef = useRef<(() => void) | null>(null)
+  const customTint = getCachedCustomTint() as Color | undefined
+  const buttonTint: Color = customTint ?? "systemBlue"
 
-  useEffect(() => {
-    mountedRef.current = true
-    console.log("[PermissionGate] mounted, scheduling guide sheet")
-    const timer = setTimeout(() => {
-      if (mountedRef.current && !handlingRef.current) {
-        showSheetRef.current = true
-        setShowSheet(true)
-        console.log("[PermissionGate] guide sheet presented")
-      }
-    }, 220)
-    return () => {
-      mountedRef.current = false
-      clearTimeout(timer)
+  phaseRef.current = phase
+
+  const resolveSheetDismissed = () => {
+    const resolver = dismissResolverRef.current
+    if (resolver) {
+      dismissResolverRef.current = null
+      resolver()
     }
-  }, [])
+  }
+
+  const waitForSheetDismiss = (): Promise<void> => {
+    if (!showSheetRef.current) {
+      return Promise.resolve()
+    }
+    return new Promise((resolve) => {
+      let done = false
+      const finish = () => {
+        if (done) return
+        done = true
+        clearTimeout(fallbackTimer)
+        if (dismissResolverRef.current === finish) {
+          dismissResolverRef.current = null
+        }
+        resolve()
+      }
+      const fallbackTimer = setTimeout(finish, 700)
+      dismissResolverRef.current = finish
+      showSheetRef.current = false
+      setShowSheet(false)
+    })
+  }
 
   const finishAndEnterApp = async () => {
     if (!mountedRef.current) return
@@ -71,42 +98,114 @@ export function PermissionGateView(props: {
     }
   }
 
-  const handleAgree = () => {
+  useEffect(() => {
+    mountedRef.current = true
+    console.log(`[PermissionGate] mounted env=${String(Script.env)}, scheduling guide sheet`)
+    const timer = setTimeout(() => {
+      if (mountedRef.current && !handlingRef.current && phaseRef.current === "guide") {
+        showSheetRef.current = true
+        setShowSheet(true)
+        console.log("[PermissionGate] guide sheet presented")
+      }
+    }, 260)
+
+    const offHomeTab =
+      typeof Script.onHomeTabEvent === "function"
+        ? Script.onHomeTabEvent((event) => {
+            if (event !== "selected") return
+            if (handlingRef.current || phaseRef.current === "ready" || phaseRef.current === "preparing") {
+              return
+            }
+            if (hasFileSystemAccessNow()) {
+              console.log("[PermissionGate] fileSystem granted externally, entering app")
+              handlingRef.current = true
+              showSheetRef.current = false
+              setShowSheet(false)
+              markPermissionGuideCompleted()
+              void finishAndEnterApp()
+            }
+          })
+        : () => {}
+
+    return () => {
+      mountedRef.current = false
+      clearTimeout(timer)
+      resolveSheetDismissed()
+      offHomeTab()
+    }
+  }, [])
+
+  const runPermissionRequest = async (fromSheet: boolean) => {
     if (handlingRef.current) return
     handlingRef.current = true
-    showSheetRef.current = false
-    setShowSheet(false)
-    setPhase("requesting")
-    console.log("[PermissionGate] user agreed, requesting all permissions")
-    void (async () => {
-      // 等待说明 Sheet 完全收起后再弹出 Scripting 原生权限面板，避免 iOS modal 冲突
-      await delay(400)
-      const granted = await requestAllScriptPermissions()
-      if (granted.includes("fileSystem")) {
-        markPermissionGuideCompleted()
-      } else {
-        try {
-          await Dialog.alert({
-            title: "文件权限未开启",
-            message:
-              "未获取到文件读写权限（若此前选择过「拒绝」，系统不会再次弹窗）。请前往 Scripting「设置 → 脚本权限 → Pix-Scripting」手动开启后重试。",
-          })
-        } catch {}
+    try {
+      if (fromSheet) {
+        const dismissStart = Date.now()
+        await waitForSheetDismiss()
+        console.log(
+          `[PermissionGate] guide sheet dismissed in ${Date.now() - dismissStart}ms, waiting settle`
+        )
+        // 等待 UIKit 底层 presentedViewController 动画完全释放后再触发原生权限弹窗
+        await delay(300)
       }
-      await finishAndEnterApp()
-    })()
+      if (!mountedRef.current) return
+      setPhase("requesting")
+      console.log(
+        `[PermissionGate] calling requestAllScriptPermissions (fromSheet=${fromSheet}, env=${String(Script.env)})`
+      )
+      const granted = await requestAllScriptPermissions()
+      if (!mountedRef.current) return
+
+      if (granted.includes("fileSystem") || hasFileSystemAccessNow()) {
+        markPermissionGuideCompleted()
+        await finishAndEnterApp()
+        return
+      }
+
+      handlingRef.current = false
+      setPhase("denied")
+      try {
+        await Dialog.alert({
+          title: "文件权限未开启",
+          message:
+            "未获取到文件读写权限（若此前选择过「拒绝」，或当前模式未弹出授权窗口，请前往 Scripting「设置 → 脚本权限 → Pix-Scripting」手动开启，或先从脚本列表运行一次完成授权）。",
+        })
+      } catch {}
+    } catch (e: any) {
+      console.log("[PermissionGate] runPermissionRequest error:", e?.message ?? e)
+      handlingRef.current = false
+      if (mountedRef.current) {
+        setPhase("denied")
+      }
+    }
+  }
+
+  const handleAgree = () => {
+    console.log("[PermissionGate] user agreed from guide sheet")
+    void runPermissionRequest(true)
+  }
+
+  const handleDirectRequest = () => {
+    triggerStandardHaptic("light")
+    console.log("[PermissionGate] user tapped direct request button")
+    void runPermissionRequest(false)
+  }
+
+  const handleOpenGuide = () => {
+    if (handlingRef.current) return
+    triggerStandardHaptic("light")
+    setSheetSeq((v) => v + 1)
+    showSheetRef.current = true
+    setShowSheet(true)
+    setPhase("guide")
   }
 
   const handleSkip = () => {
     if (handlingRef.current) return
-    handlingRef.current = true
     showSheetRef.current = false
     setShowSheet(false)
-    console.log("[PermissionGate] user declined guide, exiting script")
-    void (async () => {
-      await delay(200)
-      Script.exit()
-    })()
+    setPhase("idle")
+    console.log("[PermissionGate] user closed guide sheet, staying in home gate")
   }
 
   if (phase === "ready") {
@@ -119,20 +218,6 @@ export function PermissionGateView(props: {
       frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
       ignoresSafeArea={true}
       background="systemBackground"
-      sheet={{
-        isPresented: showSheet,
-        onChanged: (val: boolean) => {
-          if (!val && showSheetRef.current) {
-            handleSkip()
-          }
-        },
-        content: (
-          <PermissionGuideSheet
-            onAgree={handleAgree}
-            onSkip={handleSkip}
-          />
-        ),
-      }}
     >
       <DreamyFluidBackground />
 
@@ -163,8 +248,66 @@ export function PermissionGateView(props: {
               {phase === "requesting" ? "正在申请脚本权限…" : "正在准备环境…"}
             </Text>
           </VStack>
+        ) : phase === "idle" || phase === "denied" ? (
+          <VStack spacing={12} alignment="center" padding={{ top: 8 }} frame={{ maxWidth: 320 }}>
+            <Text
+              font="footnote"
+              foregroundStyle="rgba(255, 255, 255, 0.85)"
+              multilineTextAlignment="center"
+            >
+              {phase === "denied"
+                ? "未获取到必要的文件权限。可重试申请，或在「设置 → 脚本权限」开启后切回本页。"
+                : "授予必要权限后即可进入 Pix-Scripting。"}
+            </Text>
+            <Button
+              key="permission-gate-direct-request"
+              action={handleDirectRequest}
+              buttonStyle="glassProminent"
+              tint={buttonTint}
+              controlSize="large"
+              frame={{ maxWidth: "infinity" }}
+            >
+              <Text font="headline" fontWeight="bold" foregroundStyle="white">
+                {phase === "denied" ? "重新申请权限" : "同意并申请权限"}
+              </Text>
+            </Button>
+            <Button
+              key="permission-gate-open-guide"
+              action={handleOpenGuide}
+              buttonStyle="glass"
+              controlSize="regular"
+            >
+              <Text font="subheadline" foregroundStyle="white">
+                查看权限说明
+              </Text>
+            </Button>
+          </VStack>
         ) : null}
       </VStack>
+
+      {/* 独立零尺寸 Sheet 宿主，避免主内容切换状态时干扰 .sheet 退场生命周期 */}
+      <VStack
+        frame={{ width: 0, height: 0 }}
+        sheet={{
+          isPresented: showSheet,
+          onChanged: (val: boolean) => {
+            console.log(`[PermissionGate] sheet onChanged: ${val}`)
+            if (!val) {
+              resolveSheetDismissed()
+              if (showSheetRef.current) {
+                handleSkip()
+              }
+            }
+          },
+          content: (
+            <PermissionGuideSheet
+              key={`permission-guide-sheet-${sheetSeq}`}
+              onAgree={handleAgree}
+              onSkip={handleSkip}
+            />
+          ),
+        }}
+      />
     </ZStack>
   )
 }
