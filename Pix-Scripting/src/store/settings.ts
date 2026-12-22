@@ -25,11 +25,7 @@ export const NAVIGATION_TRANSITION_VALUES: ReadonlyArray<NavigationTransitionSty
   "zoom",
 ]
 
-/** 顶栏过渡：导航栏与滚动内容交界处的处理方式，详见 ui/components/pageChrome.ts
- *  与设置项「玻璃效果」**共用同一套强度轴命名**：system=系统 / clear=透明 / soft=柔和 / tinted=色调
- *  实际映射：system→automatic、clear→关闭边缘效果、soft→soft、tinted→hard
- *  ⚠️ 这里的 soft 就是系统 scrollEdgeEffectStyle 的 soft；而「玻璃效果」那边的 soft 映射到的是
- *     UIGlass.regular() —— **同名不同源，别当成同一个常量**（详见 ui/components/glass.ts）。 */
+/** 顶栏滚动边缘过渡：system→automatic / clear→关闭 / soft→soft / tinted→hard（详见 ui/components/pageChrome.ts） */
 export type TopBarEffect = "system" | "clear" | "soft" | "tinted"
 export const TOP_BAR_EFFECT_VALUES: ReadonlyArray<TopBarEffect> = [
   "system",
@@ -313,7 +309,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   prefetchEnabled: true,
   privacyShieldEnabled: false,
   privacyShieldMaterial: "ultraThinMaterial",
-  cacheLimitMB: 300,
+  cacheLimitMB: 1000,
   recordHistory: true,
   imageBatchConcurrency: 30,
   imageForegroundConcurrency: 10,
@@ -417,7 +413,7 @@ const GEMINI_MOTION_SPEED_VALUES: readonly GeminiMotionSpeed[] = [
   "official",
   "calm",
 ]
-export const CACHE_LIMIT_VALUES = [300, 500, 1000, 2000] as const
+export const CACHE_LIMIT_VALUES = [1000, 2000] as const
 const IMAGE_SOURCE_MODE_VALUES: readonly ImageSourceMode[] = [
   "official",
   "pixiv_re",
@@ -484,7 +480,7 @@ function boolOr(value: unknown, fallback: boolean): boolean {
 }
 
 function cacheLimitOf(value: unknown): number | null {
-  if (value == null) return null
+  if (value === null) return null
   return typeof value === "number" && CACHE_LIMIT_VALUES.includes(value as typeof CACHE_LIMIT_VALUES[number])
     ? value
     : DEFAULT_SETTINGS.cacheLimitMB
@@ -727,10 +723,19 @@ function parseSettings(stored: Partial<AppSettings> & Record<string, unknown>): 
   }
 }
 
+const LEGACY_STORAGE_KEYS = [
+  LEGACY_STORAGE_KEY,
+  "pix_permission_guide_granted_v2",
+  "pix_cached_custom_tint_v1",
+] as const
+
 function cleanupLegacyStorage(): void {
   try {
-    if (typeof Storage !== "undefined" && Storage.contains(LEGACY_STORAGE_KEY)) {
-      Storage.remove(LEGACY_STORAGE_KEY)
+    if (typeof Storage === "undefined") return
+    for (const key of LEGACY_STORAGE_KEYS) {
+      if (Storage.contains(key)) {
+        Storage.remove(key)
+      }
     }
   } catch {}
 }
@@ -770,32 +775,6 @@ function emitChanged(): void {
   }
 }
 
-const CACHED_CUSTOM_TINT_STORAGE_KEY = "pix_cached_custom_tint_v1"
-
-function syncCachedCustomTint(settings: AppSettings): void {
-  try {
-    if (typeof Storage === "undefined") return
-    if (settings.glassCustomTintEnabled && settings.glassTintColor) {
-      Storage.set(CACHED_CUSTOM_TINT_STORAGE_KEY, settings.glassTintColor)
-    } else {
-      Storage.remove(CACHED_CUSTOM_TINT_STORAGE_KEY)
-    }
-  } catch {}
-}
-
-/**
- * 免 FileManager 读取最近一次保存的自定义色调（供权限说明弹窗在尚未授权文件权限时使用）
- */
-export function getCachedCustomTint(): string | undefined {
-  try {
-    if (typeof Storage === "undefined") return undefined
-    const v = Storage.get<string>(CACHED_CUSTOM_TINT_STORAGE_KEY)
-    return typeof v === "string" && v.trim().length > 0 ? v : undefined
-  } catch {
-    return undefined
-  }
-}
-
 export function loadSettings(): AppSettings {
   if (cachedSettings) return cachedSettings
 
@@ -828,7 +807,6 @@ export function loadSettings(): AppSettings {
 
   const merged = parseSettings(stored ?? {})
   cachedSettings = merged
-  syncCachedCustomTint(merged)
   if (needPersist || !FileManager.existsSync(path)) {
     persistSettings(merged)
   } else {
@@ -844,7 +822,6 @@ export function updateSettings(patch: Partial<AppSettings>): AppSettings {
   const success = persistSettings(next)
   if (success) {
     cachedSettings = next
-    syncCachedCustomTint(next)
     emitChanged()
     return next
   }

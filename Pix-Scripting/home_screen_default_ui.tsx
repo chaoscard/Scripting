@@ -10,7 +10,7 @@ import {
   flushAllCaches,
   seedIfRoute,
 } from "./src/bootstrap"
-import { hasCompletedPermissionGuide } from "./src/platform/permissions"
+import { hasFileSystemAccessNow } from "./src/platform/permissions"
 import { triggerResumeSync } from "./src/store/historySync"
 import { requestPixivRoute } from "./src/store/routeNavigation"
 import { useIsFullScreen } from "./src/ui/FullScreenState"
@@ -30,8 +30,8 @@ async function prepareHomeApp() {
   startBackgroundServices()
 }
 
-// 已完成权限引导时，沿用顶层极速预热；未完成时交由 PermissionGateView 在用户同意后初始化
-if (hasCompletedPermissionGuide()) {
+// 已有文件权限时，沿用顶层极速预热；未授权时交由 PermissionGateView 在用户同意后初始化
+if (hasFileSystemAccessNow()) {
   prepareHomeApp().catch(() => {})
 }
 
@@ -103,7 +103,7 @@ function HomeScreenMainContent() {
 }
 
 export default function HomeScreenEntry() {
-  const [needGate] = useState(() => !hasCompletedPermissionGuide())
+  const [needGate] = useState(() => !hasFileSystemAccessNow())
 
   if (needGate) {
     return (

@@ -18,7 +18,6 @@ import {
   PAGE_TOOLBAR_BACKGROUND_VISIBILITY,
 } from "./pageChrome"
 import { triggerStandardHaptic } from "../../platform/haptics"
-import { getCachedCustomTint } from "../../store/settings"
 import { DreamyFluidBackground } from "./DreamyBackground"
 import { shadowAura } from "./shadow"
 
@@ -59,9 +58,9 @@ const PERMISSION_LIST: PermissionGuideItem[] = [
   {
     id: "clipboard",
     title: "剪贴板",
-    subtitle: "快捷复制 · 配置导入 · 链接识别",
+    subtitle: "快捷复制 · 链接识别",
     description:
-      "用于一键复制标签、作品链接与 AI 摘要结果，以及快速粘贴 AI 配置和识别剪贴板内容。",
+      "用于一键复制标签、链接与文本，以及识别剪贴板中的 Pixiv 链接。",
     symbol: "doc.on.clipboard.fill",
     iconColor: "white",
     iconBg: "systemOrange",
@@ -103,8 +102,7 @@ export function PermissionGuideSheet(props: {
 }) {
   const { onAgree, onSkip } = props
   const dismiss = Navigation.useDismiss()
-  const customTint = getCachedCustomTint() as Color | undefined
-  const buttonTint: Color = customTint ?? "systemBlue"
+  const buttonTint: Color = "systemBlue"
 
   const handleAgree = () => {
     triggerStandardHaptic("light")
@@ -129,12 +127,10 @@ export function PermissionGuideSheet(props: {
       frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
       presentationDetents={["large"]}
       presentationDragIndicator="visible"
-      tint={customTint}
     >
       <NavigationStack
         presentationDetents={["large"]}
         presentationDragIndicator="visible"
-        tint={customTint}
       >
         <VStack
           spacing={0}

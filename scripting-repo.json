@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "scripts": [
+    {
+      "slug": "pix-scripting",
+      "path": "Pix-Scripting",
+      "tags": ["pixiv", "illustration", "novel", "reader"]
+    }
+  ]
+}

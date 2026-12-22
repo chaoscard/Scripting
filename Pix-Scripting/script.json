@@ -1,10 +1,10 @@
 {
   "contributors": [],
-  "version": "1.8.56",
+  "version": "1.9.0",
   "remoteResource": {
     "autoUpdateInterval": null,
     "url": "https://raw.githubusercontent.com/chaoscard/Scripting/main/Release/Pix-Scripting.scripting",
-    "hash": "b0979f2adb8bba6f59a45267771a1b23"
+    "hash": "94d7f0db7fffac4fd17fd14e21d2d675"
   },
   "name": "Pix-Scripting",
   "author": {
@@ -13,7 +13,7 @@
     "name": "chaoscard"
   },
   "localizedNames": {
-    "zh": ""
+    "zh": "Pix-Scripting"
   },
   "description": "Liquid Glass Pixiv Client",
   "localizedDescriptions": {

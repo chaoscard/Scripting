@@ -8,16 +8,13 @@ import {
   useEffect,
   useRef,
   useState,
-  type Color,
   type VirtualNode,
 } from "scripting"
 import {
   hasFileSystemAccessNow,
-  markPermissionGuideCompleted,
   requestAllScriptPermissions,
 } from "../../platform/permissions"
 import { triggerStandardHaptic } from "../../platform/haptics"
-import { getCachedCustomTint } from "../../store/settings"
 import { DreamyFluidBackground } from "./DreamyBackground"
 import { PermissionGuideSheet } from "./PermissionGuideSheet"
 import { getSessionBrandFont } from "./brandFont"
@@ -50,8 +47,7 @@ export function PermissionGateView(props: {
   const mountedRef = useRef(true)
   const phaseRef = useRef<GatePhase>("guide")
   const dismissResolverRef = useRef<(() => void) | null>(null)
-  const customTint = getCachedCustomTint() as Color | undefined
-  const buttonTint: Color = customTint ?? "systemBlue"
+  const buttonTint = "systemBlue" as const
 
   phaseRef.current = phase
 
@@ -118,7 +114,6 @@ export function PermissionGateView(props: {
               handlingRef.current = true
               showSheetRef.current = false
               setShowSheet(false)
-              markPermissionGuideCompleted()
               void finishAndEnterApp()
             }
           })
@@ -147,7 +142,6 @@ export function PermissionGateView(props: {
       if (!mountedRef.current) return
 
       if (granted.includes("fileSystem") || hasFileSystemAccessNow()) {
-        markPermissionGuideCompleted()
         await finishAndEnterApp()
         return
       }

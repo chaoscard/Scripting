@@ -9,8 +9,7 @@ import {
   startBackgroundServices,
 } from "./src/bootstrap"
 import {
-  hasCompletedPermissionGuide,
-  markPermissionGuideCompleted,
+  hasFileSystemAccessNow,
   requestAllScriptPermissions,
 } from "./src/platform/permissions"
 import { triggerResumeSync } from "./src/store/historySync"
@@ -45,8 +44,7 @@ async function main() {
       flushAllCaches()
     })
 
-    const completedGuide = hasCompletedPermissionGuide()
-    if (!completedGuide) {
+    if (!hasFileSystemAccessNow()) {
       const agreed = await Navigation.present<boolean>({
         element: <PermissionGuidePresenter />,
         modalPresentationStyle: "fullScreen",
@@ -57,9 +55,7 @@ async function main() {
       }
 
       const granted = await requestAllScriptPermissions()
-      if (granted.includes("fileSystem")) {
-        markPermissionGuideCompleted()
-      } else {
+      if (!granted.includes("fileSystem") && !hasFileSystemAccessNow()) {
         try {
           await Dialog.alert({
             title: "文件权限未开启",

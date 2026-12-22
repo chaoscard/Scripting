@@ -11,8 +11,6 @@ export const UGOIRA_SCRIPT_PERMISSIONS: ScriptingApi[] = [
   "shellExecution",
 ]
 
-const PERMISSION_GUIDE_STORAGE_KEY = "pix_permission_guide_granted_v2"
-
 let allPermissionsPromise: Promise<ScriptingApi[]> | null = null
 
 export function hasFileSystemAccessNow(): boolean {
@@ -23,28 +21,6 @@ export function hasFileSystemAccessNow(): boolean {
   } catch {
     return false
   }
-}
-
-export function hasCompletedPermissionGuide(): boolean {
-  try {
-    if (Storage.get<boolean>(PERMISSION_GUIDE_STORAGE_KEY) !== true) {
-      return false
-    }
-    // 若用户后续在 Scripting「设置 → 脚本权限」中重置或撤销了文件权限，自动重新展示权限说明引导
-    if (!hasFileSystemAccessNow()) {
-      Storage.remove(PERMISSION_GUIDE_STORAGE_KEY)
-      return false
-    }
-    return true
-  } catch {
-    return false
-  }
-}
-
-export function markPermissionGuideCompleted(): void {
-  try {
-    Storage.set(PERMISSION_GUIDE_STORAGE_KEY, true)
-  } catch {}
 }
 
 async function requestAccessBatch(
