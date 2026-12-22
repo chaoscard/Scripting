@@ -8,7 +8,6 @@ import {
   Image,
   LongPressGesture,
   Menu,
-  ProgressView,
   Rectangle,
   ScrollView,
   Spacer,
@@ -220,7 +219,6 @@ export function NovelDetailView(props: { novelID: number }) {
     setTranslatedChunks({})
     setTranslatingNovel(false)
     setTranslationCompleted(false)
-    setReaderHubExpanded(false)
   }, [novelID])
 
   const stopNovelTranslation = useCallback(() => {
@@ -379,9 +377,8 @@ export function NovelDetailView(props: { novelID: number }) {
   // Scripting 的 Menu 会把子项按「最后一项在最上面」渲染（实测：第 12 页在顶部、第 1 页在底部），
   // 所以这里翻转一次，菜单里才是从小到大的顺序。
   const tocMenuItems = useMemo(() => [...tocItems].reverse(), [tocItems])
-  // 浮动控件（快捷球 + 阅读工具展开球）显隐：滚动时淡出，轻点正文切换
+  // 浮动控件（快捷球 + 目录浮球 + 信息浮球）显隐：滚动时淡出，轻点正文切换
   const [chromeVisible, setChromeVisible] = useState(true)
-  const [readerHubExpanded, setReaderHubExpanded] = useState(false)
   const [showInfoCard, setShowInfoCard] = useState(false)
   // 竖排正文的跳转指令：竖排跑在 WebView 里，SwiftUI 滚不到，只能下发给它
   const [jumpTarget, setJumpTarget] = useState<{ id: string; nonce: number } | null>(null)
@@ -1144,14 +1141,43 @@ export function NovelDetailView(props: { novelID: number }) {
     )
   }
 
-  // 展开项①：作品信息按钮
-  function renderHubInfoButton() {
+  // 目录按钮：接管原沉浸阅读浮球的位置，在存在章节目录或分页目录时出现
+  function renderTOCButton() {
+    if (!current || tocItems.length === 0) return null
+
+    return (
+      <Menu
+        label={
+          <ZStack
+            alignment="center"
+            frame={{ width: 46, height: 46 }}
+            glassEffect={appInteractiveGlass("circle")}
+            contentShape="circle"
+            shadow={shadowFloat}
+          >
+            <Image
+              systemName="list.bullet"
+              font="headline"
+              fontWeight="semibold"
+              foregroundStyle="label"
+            />
+          </ZStack>
+        }
+      >
+        {tocMenuItems.map((item) => (
+          <Button key={item.id} title={item.label} action={() => handleTOCJump(item.id)} />
+        ))}
+      </Menu>
+    )
+  }
+
+  // 信息浮球：纯静态信息的入口，内容与正文完全分离
+  function renderInfoButton() {
     return (
       <Button
         buttonStyle="plain"
         action={() => {
           triggerHaptic("light")
-          setReaderHubExpanded(false)
           setShowInfoCard(true)
         }}
       >
@@ -1173,292 +1199,66 @@ export function NovelDetailView(props: { novelID: number }) {
     )
   }
 
-  // 展开项②：翻译按钮（未译时直接选「仅译文」或「双语对照」；翻译中/已译支持实时切换或停止）
-  function renderHubTranslateButton() {
-    const isTranslatedView = translationMode !== "original"
-    const labelNode = (
-      <ZStack
-        alignment="center"
-        frame={{ width: 46, height: 46 }}
-        glassEffect={appInteractiveGlass("circle")}
-        contentShape="circle"
-        shadow={shadowFloat}
-      >
-        {translatingNovel ? (
-          <ProgressView progressViewStyle="circular" />
-        ) : (
-          <Image
-            systemName="translate"
-            font="headline"
-            fontWeight="semibold"
-            foregroundStyle={isTranslatedView ? "tintColor" : "label"}
-          />
-        )}
-      </ZStack>
-    )
-
-    if (translatingNovel) {
-      return (
-        <Menu label={labelNode}>
-          <Button
-            title={translationMode === "translated" ? "仅译文 ✓" : "仅译文"}
-            systemImage="doc.plaintext"
-            action={() => {
-              triggerHaptic("selection")
-              setTranslationMode("translated")
-              setReaderHubExpanded(false)
-            }}
-          />
-          <Button
-            title={translationMode === "bilingual" ? "双语对照 ✓" : "双语对照"}
-            systemImage="rectangle.split.1x2"
-            action={() => {
-              triggerHaptic("selection")
-              setTranslationMode("bilingual")
-              setReaderHubExpanded(false)
-            }}
-          />
-          <Button
-            title={translationMode === "original" ? "仅原文 ✓" : "仅原文"}
-            systemImage="text.alignleft"
-            action={() => {
-              triggerHaptic("selection")
-              setTranslationMode("original")
-              setReaderHubExpanded(false)
-            }}
-          />
-          <Divider />
-          <Button
-            title="停止翻译"
-            systemImage="stop.circle"
-            role="destructive"
-            action={() => {
-              stopNovelTranslation()
-              setReaderHubExpanded(false)
-            }}
-          />
-        </Menu>
-      )
-    }
-
-    if (hasTranslatedNovel) {
-      return (
-        <Menu label={labelNode}>
-          <Button
-            title={translationMode === "translated" ? "仅译文 ✓" : "仅译文"}
-            systemImage="doc.plaintext"
-            action={() => {
-              triggerHaptic("selection")
-              setTranslationMode("translated")
-              setReaderHubExpanded(false)
-            }}
-          />
-          <Button
-            title={translationMode === "bilingual" ? "双语对照 ✓" : "双语对照"}
-            systemImage="rectangle.split.1x2"
-            action={() => {
-              triggerHaptic("selection")
-              setTranslationMode("bilingual")
-              setReaderHubExpanded(false)
-            }}
-          />
-          <Button
-            title={translationMode === "original" ? "仅原文 ✓" : "仅原文"}
-            systemImage="text.alignleft"
-            action={() => {
-              triggerHaptic("selection")
-              setTranslationMode("original")
-              setReaderHubExpanded(false)
-            }}
-          />
-          {!translationCompleted ? (
-            <Button
-              title="继续翻译剩余内容"
-              systemImage="translate"
-              action={() => {
-                setReaderHubExpanded(false)
-                void startNovelTranslation(
-                  translationMode === "original" ? "translated" : translationMode
-                )
-              }}
-            />
-          ) : null}
-        </Menu>
-      )
-    }
-
-    return (
-      <Menu label={labelNode}>
-        <Button
-          title="仅译文"
-          systemImage="doc.plaintext"
-          action={() => {
-            setReaderHubExpanded(false)
-            void startNovelTranslation("translated")
-          }}
-        />
-        <Button
-          title="双语对照"
-          systemImage="rectangle.split.1x2"
-          action={() => {
-            setReaderHubExpanded(false)
-            void startNovelTranslation("bilingual")
-          }}
-        />
-      </Menu>
-    )
-  }
-
-  // 展开项③：目录按钮（有章节或分页时弹出跳转菜单；单页无章时保持三按钮结构并呈置灰禁用态）
-  function renderHubTOCButton() {
-    const iconNode = (
-      <ZStack
-        alignment="center"
-        frame={{ width: 46, height: 46 }}
-        glassEffect={appInteractiveGlass("circle")}
-        contentShape="circle"
-        shadow={shadowFloat}
-        opacity={tocItems.length > 0 ? 1 : 0.45}
-      >
-        <Image
-          systemName="list.bullet"
-          font="headline"
-          fontWeight="semibold"
-          foregroundStyle={tocItems.length > 0 ? "label" : "tertiaryLabel"}
-        />
-      </ZStack>
-    )
-
-    if (tocItems.length === 0) {
-      return (
-        <Button buttonStyle="plain" disabled={true} action={() => {}}>
-          {iconNode}
-        </Button>
-      )
-    }
-
-    return (
-      <Menu label={iconNode}>
-        {tocMenuItems.map((item) => (
-          <Button
-            key={item.id}
-            title={item.label}
-            action={() => {
-              setReaderHubExpanded(false)
-              handleTOCJump(item.id)
-            }}
-          />
-        ))}
-      </Menu>
-    )
-  }
-
-  // 阅读工具合并展开球：点击主球沿四分之一圆弧扇形展开「信息 / 翻译 / 目录」三个独立圆钮
-  function renderReaderHubButton(hubSlot: "leading" | "trailing") {
-    const hasActiveIndicator = translatingNovel || translationMode !== "original"
-    const dir = hubSlot === "leading" ? 1 : -1
-    const arcRadius = 78
-    const arcDiag = Math.round(arcRadius * Math.SQRT1_2) // ≈ 55
-    // 容器尺寸恒定包络完整弧线区域，避免展开/收起触发布局尺寸变化导致主球偏移；
-    // 无 background/contentShape 时空白区域透传触摸，不影响正文滚动与选字。
-    const boxSize = 46 + arcRadius
-    const springAnim = Animation.spring({ duration: 0.32, bounce: 0.22 })
-
-    const wrapArcItem = (node: VirtualNode, targetX: number, targetY: number) => (
-      <ZStack
-        alignment="center"
-        frame={{ width: 46, height: 46 }}
-        offset={readerHubExpanded ? { x: targetX, y: targetY } : { x: 0, y: 0 }}
-        scaleEffect={readerHubExpanded ? 1 : 0.35}
-        opacity={readerHubExpanded ? 1 : 0}
-        allowsHitTesting={readerHubExpanded}
-        animation={{ animation: springAnim, value: readerHubExpanded }}
-      >
-        {node}
-      </ZStack>
-    )
-
-    const anchorAlignment = hubSlot === "leading" ? "bottomLeading" : "bottomTrailing"
-
-    return (
-      <ZStack
-        alignment={anchorAlignment}
-        frame={{ width: boxSize, height: boxSize, alignment: anchorAlignment }}
-      >
-        {/* 三个子按钮沿 90° 弧线均匀分布：正上（信息）、斜 45°（翻译）、内侧水平（目录） */}
-        {wrapArcItem(renderHubInfoButton(), 0, -arcRadius)}
-        {wrapArcItem(renderHubTranslateButton(), dir * arcDiag, -arcDiag)}
-        {wrapArcItem(renderHubTOCButton(), dir * arcRadius, 0)}
-
-        {/* 主按钮置于最顶层，收起时三个子钮收纳至其圆心背后 */}
-        <Button
-          buttonStyle="plain"
-          action={() => {
-            triggerHaptic("light")
-            setReaderHubExpanded((prev) => !prev)
-          }}
-        >
-          <ZStack
-            alignment="center"
-            frame={{ width: 46, height: 46 }}
-            glassEffect={appInteractiveGlass("circle")}
-            contentShape="circle"
-            shadow={shadowFloat}
-          >
-            {!readerHubExpanded && translatingNovel ? (
-              <ProgressView progressViewStyle="circular" />
-            ) : (
-              <Image
-                systemName={readerHubExpanded ? "xmark" : "square.grid.2x2"}
-                font="headline"
-                fontWeight="semibold"
-                foregroundStyle={
-                  readerHubExpanded
-                    ? "label"
-                    : hasActiveIndicator
-                    ? "tintColor"
-                    : "label"
-                }
-              />
-            )}
-          </ZStack>
-        </Button>
-      </ZStack>
-    )
-  }
-
   function renderFloatingActionLayer() {
     if (!current) return null
 
     const quickBtn = renderQuickButton()
+    const tocBtn = renderTOCButton()
+    const infoBtn = renderInfoButton()
 
-    // 沿用旧版目录球槽位规则：无论是否开启苹果音乐样式或显示快捷球，
-    // 阅读工具球始终固定在快捷操作按钮配置位置的对侧（左下或右下），保持肌肉记忆稳定。
+    // 三槽填位：快捷球 → 目录球 → 信息球取第一个空槽；两侧都满才居中
     const quickSlot: "leading" | "trailing" | null =
       !isAppleMusic && quickActionEnabled ? quickActionPos : null
-    const hubSlot: "leading" | "trailing" =
-      quickActionPos === "leading" ? "trailing" : "leading"
-    const hubBtn = renderReaderHubButton(hubSlot)
+    const tocSlot: "leading" | "trailing" | null =
+      tocItems.length > 0
+        ? quickActionPos === "leading"
+          ? "trailing"
+          : "leading"
+        : null
+    const infoSlot: "leading" | "trailing" | "center" =
+      quickSlot !== "leading" && tocSlot !== "leading"
+        ? "leading"
+        : quickSlot !== "trailing" && tocSlot !== "trailing"
+        ? "trailing"
+        : "center"
 
     const leadingView =
-      quickSlot === "leading" ? quickBtn : hubSlot === "leading" ? hubBtn : null
+      quickSlot === "leading" ? quickBtn : tocSlot === "leading" ? tocBtn : null
     const trailingView =
-      quickSlot === "trailing" ? quickBtn : hubSlot === "trailing" ? hubBtn : null
+      quickSlot === "trailing" ? quickBtn : tocSlot === "trailing" ? tocBtn : null
 
     const bottomPadding = 20 + bottomOverlayInset
 
     return (
       <HStack
-        alignment="bottom"
+        alignment="center"
         frame={{ maxWidth: "infinity" }}
         padding={{ bottom: bottomPadding, horizontal: 30 }}
         opacity={chromeVisible ? 1 : 0}
         animation={{ animation: Animation.smooth({ duration: 0.25 }), value: chromeVisible }}
         allowsHitTesting={chromeVisible}
       >
-        {leadingView}
-        <Spacer />
-        {trailingView}
+        {infoSlot === "center" ? (
+          <Group>
+            {leadingView}
+            <Spacer />
+            {infoBtn}
+            <Spacer />
+            {trailingView}
+          </Group>
+        ) : infoSlot === "leading" ? (
+          <Group>
+            {infoBtn}
+            <Spacer />
+            {trailingView}
+          </Group>
+        ) : (
+          <Group>
+            {leadingView}
+            <Spacer />
+            {infoBtn}
+          </Group>
+        )}
       </HStack>
     )
   }
@@ -1639,6 +1439,98 @@ export function NovelDetailView(props: { novelID: number }) {
                     systemImage="a.square"
                     action={() => setShowTypographySheet(true)}
                   />
+                  {text ? (
+                    translatingNovel ? (
+                      <Menu title="翻译中…" systemImage="translate">
+                        <Button
+                          title={translationMode === "translated" ? "仅译文 ✓" : "仅译文"}
+                          systemImage="doc.plaintext"
+                          action={() => {
+                            triggerHaptic("selection")
+                            setTranslationMode("translated")
+                          }}
+                        />
+                        <Button
+                          title={translationMode === "bilingual" ? "双语对照 ✓" : "双语对照"}
+                          systemImage="rectangle.split.1x2"
+                          action={() => {
+                            triggerHaptic("selection")
+                            setTranslationMode("bilingual")
+                          }}
+                        />
+                        <Button
+                          title={translationMode === "original" ? "仅原文 ✓" : "仅原文"}
+                          systemImage="text.alignleft"
+                          action={() => {
+                            triggerHaptic("selection")
+                            setTranslationMode("original")
+                          }}
+                        />
+                        <Divider />
+                        <Button
+                          title="停止翻译"
+                          systemImage="stop.circle"
+                          role="destructive"
+                          action={stopNovelTranslation}
+                        />
+                      </Menu>
+                    ) : hasTranslatedNovel ? (
+                      <Menu title="翻译" systemImage="translate">
+                        <Button
+                          title={translationMode === "translated" ? "仅译文 ✓" : "仅译文"}
+                          systemImage="doc.plaintext"
+                          action={() => {
+                            triggerHaptic("selection")
+                            setTranslationMode("translated")
+                          }}
+                        />
+                        <Button
+                          title={translationMode === "bilingual" ? "双语对照 ✓" : "双语对照"}
+                          systemImage="rectangle.split.1x2"
+                          action={() => {
+                            triggerHaptic("selection")
+                            setTranslationMode("bilingual")
+                          }}
+                        />
+                        <Button
+                          title={translationMode === "original" ? "仅原文 ✓" : "仅原文"}
+                          systemImage="text.alignleft"
+                          action={() => {
+                            triggerHaptic("selection")
+                            setTranslationMode("original")
+                          }}
+                        />
+                        {!translationCompleted ? (
+                          <Button
+                            title="继续翻译剩余内容"
+                            systemImage="translate"
+                            action={() => {
+                              void startNovelTranslation(
+                                translationMode === "original" ? "translated" : translationMode
+                              )
+                            }}
+                          />
+                        ) : null}
+                      </Menu>
+                    ) : (
+                      <Menu title="翻译" systemImage="translate">
+                        <Button
+                          title="仅译文"
+                          systemImage="doc.plaintext"
+                          action={() => {
+                            void startNovelTranslation("translated")
+                          }}
+                        />
+                        <Button
+                          title="双语对照"
+                          systemImage="rectangle.split.1x2"
+                          action={() => {
+                            void startNovelTranslation("bilingual")
+                          }}
+                        />
+                      </Menu>
+                    )
+                  ) : null}
                   <Button
                     title="书签"
                     systemImage={markerPage !== null ? "book.pages.fill" : "book.pages"}
@@ -1733,10 +1625,7 @@ export function NovelDetailView(props: { novelID: number }) {
             allowContentWidth={allowContentWidth}
             translationMode={translationMode}
             translatedChunks={translatedChunks}
-            onToggleChrome={() => {
-              setReaderHubExpanded(false)
-              setChromeVisible((prev) => !prev)
-            }}
+            onToggleChrome={() => setChromeVisible((prev) => !prev)}
             onProgressChange={(page, chunkId) => {
               if (page && page !== currentPageRef.current) {
                 setCurrentPage(page)

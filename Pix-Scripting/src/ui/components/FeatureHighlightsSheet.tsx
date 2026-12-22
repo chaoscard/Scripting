@@ -40,8 +40,8 @@ const FEATURE_LIST: FeatureItem[] = [
   {
     id: "ai",
     title: "本地翻译",
-    subtitle: "图片原位翻译 · 小说正文离线译读",
-    description: "基于系统视觉与离线翻译引擎，直接在详情页原图打印译文，小说正文一键原位切换译文与双语。",
+    subtitle: "小说正文离线译读 · 双语对照",
+    description: "基于 iOS 系统原生离线翻译引擎，小说正文支持一键原位切换仅译文、双语对照与仅原文，零配置即可使用。",
     symbol: "translate",
     iconColor: "white",
     iconBg: "systemPurple",
