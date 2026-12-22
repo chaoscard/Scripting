@@ -12,12 +12,10 @@ import {
 } from "scripting"
 import type { PixivIllustration } from "../../types"
 import type { FollowRestrict } from "../../store/userFollow"
-import { cleanHtmlCaption } from "../../api/aiService"
 import { AvatarImage } from "../components/CachedImage"
 import { requestPixivRoute } from "../../store/routeNavigation"
 import { AppNavigationLink } from "../DualRouteContext"
 import { getActiveZoomNamespace } from "../NavigationZoomContext"
-import type { IllustAIMode } from "../aiSheet"
 
 declare const Pasteboard: any
 
@@ -50,7 +48,17 @@ export interface IllustToolbarActionsProps {
   onDownloadIllustToZip: () => void
   onDownloadManga: (format: "cbz" | "epub") => void
   onShowComments: () => void
-  onOpenAI: (mode: IllustAIMode) => void
+  translateActive: boolean
+  translateOverlayVisible: boolean
+  hasTranslatedPages: boolean
+  hasUntranslatedPages: boolean
+  savingTranslated: boolean
+  onStartTranslation: () => void
+  onExitTranslation: () => void
+  onToggleTranslateOverlay: () => void
+  onTranslateAllPages: () => void
+  onAdjustTranslateFontScale: (delta: number) => void
+  onSaveTranslatedImages: () => void
 }
 
 export function renderIllustToolbarActions(props: IllustToolbarActionsProps): VirtualNode[] {
@@ -83,7 +91,17 @@ export function renderIllustToolbarActions(props: IllustToolbarActionsProps): Vi
     onDownloadIllustToZip,
     onDownloadManga,
     onShowComments,
-    onOpenAI,
+    translateActive,
+    translateOverlayVisible,
+    hasTranslatedPages,
+    hasUntranslatedPages,
+    savingTranslated,
+    onStartTranslation,
+    onExitTranslation,
+    onToggleTranslateOverlay,
+    onTranslateAllPages,
+    onAdjustTranslateFontScale,
+    onSaveTranslatedImages,
   } = props
 
   const hideToolbarBookmark = !isAppleMusic && quickActionEnabled && quickActionType === "bookmark"
@@ -229,25 +247,59 @@ export function renderIllustToolbarActions(props: IllustToolbarActionsProps): Vi
           action={onShowComments}
         />
       ) : null}
-      <Menu title="助手" systemImage="sparkles">
-        {Boolean(illust?.caption && cleanHtmlCaption(illust.caption)) && (
+      {illust.type !== "ugoira" ? (
+        !translateActive ? (
           <Button
-            title="翻译简介"
-            systemImage="text.quote"
-            action={() => onOpenAI("caption")}
+            title="翻译"
+            systemImage="translate"
+            action={onStartTranslation}
           />
-        )}
-        <Button
-          title="翻译图片（OCR）"
-          systemImage="text.viewfinder"
-          action={() => onOpenAI("ocr")}
-        />
-        <Button
-          title="翻译图片（生图）"
-          systemImage="wand.and.stars"
-          action={() => onOpenAI("vision")}
-        />
-      </Menu>
+        ) : (
+          <Menu title="翻译" systemImage="translate">
+            {hasTranslatedPages ? (
+              <Button
+                title={translateOverlayVisible ? "隐藏译文" : "显示译文"}
+                systemImage={translateOverlayVisible ? "eye.slash" : "eye"}
+                action={onToggleTranslateOverlay}
+              />
+            ) : null}
+            {pageCount > 1 && hasUntranslatedPages ? (
+              <Button
+                title="翻译全部"
+                systemImage="wand.and.stars"
+                action={onTranslateAllPages}
+              />
+            ) : null}
+            {hasTranslatedPages ? (
+              <Button
+                title="放大字号"
+                systemImage="textformat.size.larger"
+                action={() => onAdjustTranslateFontScale(0.1)}
+              />
+            ) : null}
+            {hasTranslatedPages ? (
+              <Button
+                title="缩小字号"
+                systemImage="textformat.size.smaller"
+                action={() => onAdjustTranslateFontScale(-0.1)}
+              />
+            ) : null}
+            {hasTranslatedPages ? (
+              <Button
+                title={savingTranslated ? "保存中…" : "保存译图"}
+                systemImage="square.and.arrow.down"
+                disabled={savingTranslated}
+                action={onSaveTranslatedImages}
+              />
+            ) : null}
+            <Button
+              title="退出翻译"
+              systemImage="xmark.circle"
+              action={onExitTranslation}
+            />
+          </Menu>
+        )
+      ) : null}
       {Boolean(resolvedSeriesID) && (
         <Button
           title="系列"

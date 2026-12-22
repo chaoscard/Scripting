@@ -662,6 +662,17 @@ ${buildPaperBgLayerCss(tp)}
     font-size: 1.24em;
     font-weight: var(--novel-chapter-soft-weight, 600);
   }
+  .novel-translated-para {
+    color: var(--secondary-text-color);
+    font-size: 0.94em;
+    opacity: 0.92;
+  }
+  .novel-chapter-translated {
+    font-size: 0.8em;
+    font-weight: 400;
+    color: var(--secondary-text-color);
+    margin-top: 6px;
+  }
 
   .page-divider {
     margin: 36px 0 24px 0;
@@ -999,6 +1010,60 @@ ${buildSharedAmbientAndTypographyJs(false, hasCustomBgImage ? tp.customBgKey : "
       // 节点还没渲染出来就挂起，等 readerReady 的 flushPendingImages 统一回填
       if (applyImageToDom(chunkId, info)) return;
       window.pendingImages[chunkId] = info;
+    };
+
+    window.applyNovelTranslations = function(mode, chunkMap) {
+      var nodes = document.querySelectorAll('.novel-chunk[data-chunk-id]');
+      var hasMap = chunkMap && typeof chunkMap === 'object';
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        var cid = el.getAttribute('data-chunk-id');
+        if (!cid) continue;
+        if (!el.dataset.origHtml) {
+          el.dataset.origHtml = el.innerHTML;
+        }
+        var entry = hasMap ? chunkMap[cid] : null;
+        if (mode === 'original' || !entry) {
+          if (el.dataset.translatedApplied) {
+            el.innerHTML = el.dataset.origHtml;
+            delete el.dataset.translatedApplied;
+          }
+          continue;
+        }
+        el.innerHTML = el.dataset.origHtml;
+        el.dataset.translatedApplied = mode;
+        if (entry.kind === 'chapter' && typeof entry.title === 'string') {
+          var h2 = el.querySelector('.chapter-title');
+          if (h2) {
+            if (mode === 'translated') {
+              h2.textContent = entry.title;
+            } else if (mode === 'bilingual') {
+              var sub = document.createElement('div');
+              sub.className = 'novel-chapter-translated';
+              sub.textContent = entry.title;
+              h2.insertAdjacentElement('afterend', sub);
+            }
+          }
+        } else if (entry.kind === 'text' && Array.isArray(entry.paragraphs)) {
+          var paras = el.querySelectorAll('p.paragraph');
+          for (var j = 0; j < paras.length && j < entry.paragraphs.length; j++) {
+            var translatedText = entry.paragraphs[j];
+            if (typeof translatedText !== 'string' || !translatedText) continue;
+            var pEl = paras[j];
+            if (mode === 'translated') {
+              pEl.textContent = translatedText;
+            } else if (mode === 'bilingual') {
+              var tp = document.createElement('p');
+              tp.className = 'paragraph novel-translated-para';
+              if (pEl.getAttribute('data-dialogue') === '1') {
+                tp.setAttribute('data-dialogue', '1');
+              }
+              tp.textContent = translatedText;
+              pEl.insertAdjacentElement('afterend', tp);
+            }
+          }
+        }
+      }
     };
 
     function notifyReaderReady() {
@@ -1662,6 +1727,17 @@ ${buildPaperBgLayerCss(tp)}
     font-size: 1.22em;
     font-weight: var(--novel-chapter-soft-weight, 600);
   }
+  .novel-translated-para {
+    color: var(--secondary-text-color);
+    font-size: 0.94em;
+    opacity: 0.92;
+  }
+  .novel-chapter-translated {
+    font-size: 0.8em;
+    font-weight: 400;
+    color: var(--secondary-text-color);
+    margin-right: 6px;
+  }
 
   .page-divider {
     margin: 0 24px;
@@ -2045,6 +2121,60 @@ ${buildSharedAmbientAndTypographyJs(true, hasCustomBgImage ? tp.customBgKey : ""
       // 节点还没渲染出来就挂起，等 readerReady 的 flushPendingImages 统一回填
       if (applyImageToDom(chunkId, info)) return;
       window.pendingImages[chunkId] = info;
+    };
+
+    window.applyNovelTranslations = function(mode, chunkMap) {
+      var nodes = document.querySelectorAll('.novel-chunk[data-chunk-id]');
+      var hasMap = chunkMap && typeof chunkMap === 'object';
+      for (var i = 0; i < nodes.length; i++) {
+        var el = nodes[i];
+        var cid = el.getAttribute('data-chunk-id');
+        if (!cid) continue;
+        if (!el.dataset.origHtml) {
+          el.dataset.origHtml = el.innerHTML;
+        }
+        var entry = hasMap ? chunkMap[cid] : null;
+        if (mode === 'original' || !entry) {
+          if (el.dataset.translatedApplied) {
+            el.innerHTML = el.dataset.origHtml;
+            delete el.dataset.translatedApplied;
+          }
+          continue;
+        }
+        el.innerHTML = el.dataset.origHtml;
+        el.dataset.translatedApplied = mode;
+        if (entry.kind === 'chapter' && typeof entry.title === 'string') {
+          var h2 = el.querySelector('.chapter-title');
+          if (h2) {
+            if (mode === 'translated') {
+              h2.textContent = entry.title;
+            } else if (mode === 'bilingual') {
+              var sub = document.createElement('div');
+              sub.className = 'novel-chapter-translated';
+              sub.textContent = entry.title;
+              h2.insertAdjacentElement('afterend', sub);
+            }
+          }
+        } else if (entry.kind === 'text' && Array.isArray(entry.paragraphs)) {
+          var paras = el.querySelectorAll('p.paragraph');
+          for (var j = 0; j < paras.length && j < entry.paragraphs.length; j++) {
+            var translatedText = entry.paragraphs[j];
+            if (typeof translatedText !== 'string' || !translatedText) continue;
+            var pEl = paras[j];
+            if (mode === 'translated') {
+              pEl.textContent = translatedText;
+            } else if (mode === 'bilingual') {
+              var tp = document.createElement('p');
+              tp.className = 'paragraph novel-translated-para';
+              if (pEl.getAttribute('data-dialogue') === '1') {
+                tp.setAttribute('data-dialogue', '1');
+              }
+              tp.textContent = translatedText;
+              pEl.insertAdjacentElement('afterend', tp);
+            }
+          }
+        }
+      }
     };
 
     function notifyReaderReady() {

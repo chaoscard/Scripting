@@ -74,13 +74,6 @@ import {
 
 import { triggerHaptic } from "../platform/haptics"
 import { isScriptingPro } from "../platform/pro"
-import {
-  loadCustomAIProfile,
-  onCustomAIConfigChanged,
-  updateCustomAIProfile,
-  getCustomAIProviderName,
-  type CustomAIProfile,
-} from "../store/customAI"
 import { editAIShowSettings, syncWebCookies } from "../api/pixiv"
 import { session } from "../api/session"
 import { clearUgoiraCache, ugoiraCacheUsageBytes } from "../ugoira/ugoira"
@@ -94,7 +87,6 @@ interface SectionExpandedState {
   appearance: boolean
   colorAmbient: boolean
   features: boolean
-  ai: boolean
   widgets: boolean
   quality: boolean
   network: boolean
@@ -110,7 +102,6 @@ const DEFAULT_EXPANDED_STATE: SectionExpandedState = {
   appearance: false,
   colorAmbient: false,
   features: false,
-  ai: false,
   widgets: false,
   quality: false,
   network: false,
@@ -122,7 +113,7 @@ const DEFAULT_EXPANDED_STATE: SectionExpandedState = {
 
 // 「调试高级」里 AdvancedNumberRow 的条数（不含 Toggle）。
 // 折叠摘要是手写的，增删滑块时必须同步这两个常量，否则又会对不上。
-const DEBUG_PARAM_BASE_COUNT = 16
+const DEBUG_PARAM_BASE_COUNT = 15
 const DEBUG_GEMINI_PARAM_COUNT = 10
 
 const WIDGET_OPTIONS = [
@@ -142,7 +133,6 @@ const HIGH_RES_OPTIONS = [
 export function SettingsView() {
   const [settings, setSettings] = useState(() => loadSettings())
   const [blocklist, setBlocklist] = useState(() => loadBlocklist())
-  const [aiProfile, setAiProfile] = useState<CustomAIProfile>(() => loadCustomAIProfile())
   const [settingsReset, setSettingsReset] = useTimedFlag()
   const [activeSheet, setActiveSheet] = useState<"none" | "highlights" | "splitView">("none")
   const [cacheSize, setCacheSize] = useState<number | null>(null)
@@ -174,7 +164,6 @@ export function SettingsView() {
       appearance: true,
       colorAmbient: true,
       features: true,
-      ai: true,
       widgets: true,
       quality: true,
       network: true,
@@ -192,7 +181,6 @@ export function SettingsView() {
       appearance: false,
       colorAmbient: false,
       features: false,
-      ai: false,
       widgets: false,
       quality: false,
       network: false,
@@ -224,14 +212,10 @@ export function SettingsView() {
     const unsubscribeHistory = onHistoryChanged(() => {
       refreshHistoryTotal()
     })
-    const unsubscribeCustomAI = onCustomAIConfigChanged((updated) => {
-      setAiProfile({ ...updated })
-    })
     return () => {
       unsubscribeSettings()
       unsubscribeBlocklist()
       unsubscribeHistory()
-      unsubscribeCustomAI()
     }
   }, [])
 
@@ -348,7 +332,6 @@ export function SettingsView() {
     "appearance",
     "colorAmbient",
     "ranking",
-    "ai",
     "widgets",
     "quality",
     "download",
@@ -1338,91 +1321,7 @@ export function SettingsView() {
         </DisclosureGroup>
       </Section>
 
-      {/* 5. 智能助手 */}
-      <Section
-        footer={
-          expanded.ai ? (
-            <Text>
-              {aiProfile.enabled
-                ? "已启用自定义 AI 服务（优先级高于 Scripting 原生助手）。配置与密钥已通过钥匙串加密安全存储，支持 iCloud 跨设备同步。"
-                : isScriptingPro()
-                ? "当前已激活 Scripting PRO 会员（默认使用原生 Assistant 助手）。开启自定义服务后可接入各大主流 AI 模型。"
-                : "当前未开通 Scripting PRO 会员。开启自定义 AI 服务并填入您的 API 密钥（支持 DeepSeek、OpenAI、Google、Anthropic 等主流厂商），即可免费使用完整AI助手功能"}
-            </Text>
-          ) : undefined
-        }
-      >
-        <DisclosureGroup
-          isExpanded={expanded.ai}
-          onChanged={(v) => setExpandedKey("ai", v)}
-          label={
-            <HStack spacing={10} alignment="center">
-              <Image systemName="sparkles" font="body" foregroundStyle="systemPurple" frame={{ width: 24, alignment: "center" }} />
-              <Text font="headline">智能助手</Text>
-              <Spacer />
-              {!expanded.ai ? (
-                <Text font="footnote" foregroundStyle="tertiaryLabel">
-                  {aiProfile.enabled
-                    ? getCustomAIProviderName(aiProfile)
-                    : isScriptingPro()
-                    ? "PRO 原生"
-                    : "未开启"}
-                </Text>
-              ) : null}
-            </HStack>
-          }
-        >
-          <HStack spacing={8} alignment="center">
-            <Text font="body">智能助手状态</Text>
-            <Spacer />
-            {aiProfile.enabled ? (
-              <HStack spacing={4} alignment="center">
-                <Image systemName="bolt.fill" font="caption" foregroundStyle="systemGreen" />
-                <Text font="caption" foregroundStyle="systemGreen">
-                  {getCustomAIProviderName(aiProfile)}
-                </Text>
-              </HStack>
-            ) : isScriptingPro() ? (
-              <HStack spacing={4} alignment="center">
-                <Image systemName="crown.fill" font="caption" foregroundStyle="systemYellow" />
-                <Text font="caption" foregroundStyle="systemBlue">
-                  Scripting PRO (原生助手)
-                </Text>
-              </HStack>
-            ) : (
-              <HStack spacing={4} alignment="center">
-                <Image systemName="info.circle" font="caption" foregroundStyle="systemOrange" />
-                <Text font="caption" foregroundStyle="systemOrange">
-                  未开启 (建议配置自定义 AI)
-                </Text>
-              </HStack>
-            )}
-          </HStack>
-
-          <Toggle
-            title="启用自定义 AI 模型"
-            value={aiProfile.enabled}
-            onChanged={(value) => {
-              const next = updateCustomAIProfile({ enabled: value })
-              setAiProfile(next)
-            }}
-          />
-
-          {aiProfile.enabled ? (
-            <AppNavigationLink value="customAISettings">
-              <HStack spacing={8}>
-                <Text font="body">模型配置与端点管理</Text>
-                <Spacer />
-                <Text font="caption" foregroundStyle={customTint ?? "secondaryLabel"}>
-                  {getCustomAIProviderName(aiProfile)}
-                </Text>
-              </HStack>
-            </AppNavigationLink>
-          ) : null}
-        </DisclosureGroup>
-      </Section>
-
-      {/* 6. 桌面组件 */}
+      {/* 5. 桌面组件 */}
       <Section
         footer={
           expanded.widgets ? (
@@ -2063,15 +1962,6 @@ export function SettingsView() {
                 </Text>
               </VStack>
             </Toggle>
-            <AdvancedNumberRow customTint={customTint}
-              title="图片翻译并发数"
-              unit="张"
-              value={settings.aiTranslateConcurrency}
-              defaultValue={4}
-              min={1}
-              max={6}
-              onSave={(val) => update({ aiTranslateConcurrency: val })}
-            />
             <AdvancedNumberRow customTint={customTint}
               title="淡入动画时长"
               unit="ms"

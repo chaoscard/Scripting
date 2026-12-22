@@ -14,10 +14,6 @@ import {
   useState,
 } from "scripting"
 import { session } from "../api/session"
-import {
-  getCustomAIProviderName,
-  loadCustomAIProfile,
-} from "../store/customAI"
 import { appGlassNoTint } from "./components/glass"
 import { shadowFloat } from "./components/shadow"
 import {
@@ -236,7 +232,6 @@ export function getActiveAccessoryKey(
   if (top.startsWith("downloadCreator:")) return top
   if (top.startsWith("rankingCustomPicker:")) return top
   if (top === "settings") return "settings"
-  if (top === "customAISettings") return "customAISettings"
   if (top.startsWith("searchResults:")) return top
   if (
     top.startsWith("relatedIllust:") ||
@@ -1403,27 +1398,6 @@ export const SETTINGS_DOCK_ITEMS: DockActionItem[] = [
   },
 ]
 
-/** 自定义 AI 页装饰条：provider 名沿用页面侧同一套缩写 */
-export function shortenAIProviderName(raw: string): string {
-  if (raw === "OpenCode Zen") return "OC Zen"
-  if (raw === "OpenCode Go") return "OC Go"
-  if (raw === "Google Gemini") return "Gemini"
-  if (raw === "Anthropic Claude" || raw === "Anthropic") return "Claude"
-  return raw
-}
-
-export function customAIDockItems(providerName: string): DockActionItem[] {
-  return [
-    {
-      key: "provider",
-      label: providerName,
-      icon: "sparkles",
-      color: "systemPink",
-      action: dockHaptic,
-    },
-  ]
-}
-
 /** 小说书签装饰条：排序项由页面提供回调，兜底件只负责长得一样 */
 export function novelBookmarksDockItems(
   isAscending: boolean,
@@ -1643,14 +1617,6 @@ export function renderRouteInfoBar(top: string) {
       />
     )
   }
-  if (top === "customAISettings")
-    return (
-      <DockActionBar
-        items={customAIDockItems(
-          shortenAIProviderName(getCustomAIProviderName(loadCustomAIProfile()))
-        )}
-      />
-    )
   if (top.startsWith("rankingCustomPicker:")) {
     const kind = top.slice("rankingCustomPicker:".length)
     const title =

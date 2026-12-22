@@ -9,7 +9,6 @@ import { flushSeriesCache, prepareSeriesCacheStorage } from "./store/seriesCache
 import { startHistorySyncScheduler, triggerResumeSync } from "./store/historySync"
 import { populateWidgetPool, seedIllustFromWidgetPool, seedPixivisionFromWidgetPool } from "./store/widgetStore"
 import { normalizeRoute } from "./store/routeNavigation"
-import { abortAllAITasks } from "./api/aiService"
 import { DownloadTaskManager } from "./downloader/downloadTaskManager"
 
 let stopSyncScheduler: (() => void) | null = null
@@ -97,8 +96,5 @@ export function flushAllCaches() {
 
 export function cleanupAppResources() {
   stopBackgroundServices()
-  try {
-    abortAllAITasks()
-  } catch {}
   flushAllCaches()
 }

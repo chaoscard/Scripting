@@ -12,7 +12,6 @@ import {
 } from "./src/bootstrap"
 import { hasCompletedPermissionGuide } from "./src/platform/permissions"
 import { triggerResumeSync } from "./src/store/historySync"
-import { abortAllAITasks } from "./src/api/aiService"
 import { requestPixivRoute } from "./src/store/routeNavigation"
 import { useIsFullScreen } from "./src/ui/FullScreenState"
 import { DownloadTaskManager } from "./src/downloader/downloadTaskManager"
@@ -60,8 +59,7 @@ function HomeScreenMainContent() {
           // 再次点击首页 Tab：保持原生交互
           break
         case "deselected":
-          // 切离首页 Tab：暂停耗时任务并立即将缓存落盘
-          abortAllAITasks()
+          // 切离首页 Tab：立即将缓存落盘
           flushAllCaches()
           break
       }

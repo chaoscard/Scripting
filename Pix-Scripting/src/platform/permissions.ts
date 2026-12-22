@@ -51,25 +51,14 @@ async function requestAccessBatch(
   label: string,
   apis: ScriptingApi[]
 ): Promise<ScriptingApi[]> {
-  const env = typeof Script !== "undefined" ? String(Script.env) : "unknown"
   if (typeof Script.requestAccess !== "function") {
-    console.log(`[Permissions:${label}] env=${env} Script.requestAccess unavailable`)
     return []
   }
-  const startedAt = Date.now()
   try {
-    console.log(`[Permissions:${label}] env=${env} requesting:`, JSON.stringify(apis))
     const granted = await Script.requestAccess(apis)
-    console.log(
-      `[Permissions:${label}] env=${env} elapsed=${Date.now() - startedAt}ms granted:`,
-      JSON.stringify(granted)
-    )
     return Array.isArray(granted) ? granted : []
   } catch (err: any) {
-    console.log(
-      `[Permissions:${label}] env=${env} elapsed=${Date.now() - startedAt}ms requestAccess error:`,
-      err?.message ?? err
-    )
+    console.error(`[Permissions:${label}] requestAccess error:`, err?.message ?? err)
     return []
   }
 }

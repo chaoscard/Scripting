@@ -75,7 +75,6 @@ const PANE_ROUTE_EXACT = [
   "downloadTasks",
   "downloadCreators",
   "settings",
-  "customAISettings",
   "blockedSettings",
   "about",
   "historyAnalytics",

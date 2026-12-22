@@ -1,6 +1,5 @@
 import { Button, Device, HStack, Image, Script, Spacer, Text } from "scripting"
 import { loadSettings } from "../../store/settings"
-import { abortAllAITasks } from "../../api/aiService"
 import { useIsFullScreen, toggleFullScreen } from "../FullScreenState"
 
 export function FullScreenToggleButton() {
@@ -52,7 +51,6 @@ export interface AppToolbarOptions {
  *    在它内部读 context 会让 hook 数量随分支变化。
  */
 export function performAppClose(dismiss: () => void) {
-  abortAllAITasks()
   if (loadSettings().closeButtonAction === "exit") {
     try {
       dismiss()

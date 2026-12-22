@@ -32,6 +32,10 @@ import { appCustomTintHex } from "./components/glass"
 import { recordNovelProgress } from "../store/novelProgress"
 import { useSeriesEpisodeNav } from "./SeriesEpisodePager"
 import { buildImmersiveHtml } from "./novelHtmlBuilder"
+import type {
+  NovelChunkTranslationMap,
+  NovelTranslationMode,
+} from "../translation/localTranslator"
 import {
   buildTypographyPayload,
   disposeNovelWebViewController,
@@ -86,6 +90,8 @@ export interface NovelReaderEngineProps {
   showHeader?: boolean
   /** 是否允许应用「大屏版心」（仅 iPad 全屏生效，分栏模式不跟随） */
   allowContentWidth?: boolean
+  translationMode?: NovelTranslationMode
+  translatedChunks?: NovelChunkTranslationMap
   onToggleChrome?: () => void
   onProgressChange?: (page: number, chunkId?: string) => void
   onReady?: (totalPages: number, chapters: NovelChapterEntry[]) => void
@@ -115,6 +121,8 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
     verticalBottomPadding,
     showHeader = true,
     allowContentWidth = false,
+    translationMode = "original",
+    translatedChunks,
     onToggleChrome,
     onProgressChange,
     onReady,
@@ -266,6 +274,24 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
       .catch(() => {})
   }, [])
 
+  const translationSnapshotRef = useRef<{
+    mode: NovelTranslationMode
+    chunks?: NovelChunkTranslationMap
+  }>({ mode: translationMode, chunks: translatedChunks })
+  translationSnapshotRef.current = { mode: translationMode, chunks: translatedChunks }
+
+  const applyTranslationsToWebView = useCallback(() => {
+    const ctrl = controllerRef.current
+    if (!ctrl || readyGenerationRef.current === 0) return
+    const snap = translationSnapshotRef.current
+    const script = `if (window.applyNovelTranslations) { window.applyNovelTranslations(${JSON.stringify(
+      snap.mode
+    )}, ${JSON.stringify(snap.chunks || {})}); }`
+    void ctrl.evaluateJavaScript(script).catch(() => {})
+  }, [])
+  const applyTranslationsRef = useRef(applyTranslationsToWebView)
+  applyTranslationsRef.current = applyTranslationsToWebView
+
   const replayLoadedImages = useCallback(() => {
     const ctrl = controllerRef.current
     if (!ctrl) return
@@ -376,6 +402,7 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
         }
         syncAmbient()
         replayLoadedImagesRef.current()
+        applyTranslationsRef.current()
         applyContentPadding()
         const pending = pendingJumpRef.current
         if (pending) {
@@ -571,6 +598,11 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
   useEffect(() => {
     applyContentPadding()
   }, [topPadding, bottomPadding, verticalBottomPadding, settings.layoutDirection, applyContentPadding])
+
+  // 译文热更新（原文 / 纯译文 / 双语对照）
+  useEffect(() => {
+    applyTranslationsToWebView()
+  }, [translationMode, translatedChunks, applyTranslationsToWebView])
 
   // 目录跳转命令
   useEffect(() => {

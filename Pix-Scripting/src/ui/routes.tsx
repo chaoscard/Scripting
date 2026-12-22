@@ -17,7 +17,6 @@ import { HistoryView } from "./history"
 import { notifyDetailDestinationRendered } from "../store/history"
 import { NotificationViewMoreView, NotificationsView } from "./notifications"
 import { BlockedSettingsView } from "./blockedSettings"
-import { CustomAISettingsView } from "./customAISettings"
 // 延迟引用 SeriesView 彻底解耦深层循环依赖
 function SeriesView(props: any) {
   const mod = require("./seriesView")
@@ -238,7 +237,6 @@ export function renderDestination(rawPage: string) {
     return <DownloadDetailListView category={cat as any} />
   }
   if (page === "blockedSettings") return <BlockedSettingsView />
-  if (page === "customAISettings") return <CustomAISettingsView />
   if (page === "settings") return <SettingsView />
   if (page === "about") return <AboutView />
   // 统一未知路由与损坏深链缺省页，避免白屏

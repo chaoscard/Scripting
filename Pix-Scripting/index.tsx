@@ -46,14 +46,12 @@ async function main() {
     })
 
     const completedGuide = hasCompletedPermissionGuide()
-    console.log("[Boot] hasCompletedPermissionGuide:", completedGuide)
     if (!completedGuide) {
       const agreed = await Navigation.present<boolean>({
         element: <PermissionGuidePresenter />,
         modalPresentationStyle: "fullScreen",
         modalTransitionStyle: "crossDissolve",
       })
-      console.log("[Boot] permission guide result:", agreed)
       if (agreed !== true) {
         return
       }

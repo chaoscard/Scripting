@@ -91,7 +91,7 @@ export function PermissionGateView(props: {
     try {
       await onPrepareApp()
     } catch (e: any) {
-      console.log("[PermissionGate] prepareApp error:", e?.message ?? e)
+      console.error("[PermissionGate] prepareApp error:", e?.message ?? e)
     }
     if (mountedRef.current) {
       setPhase("ready")
@@ -100,12 +100,10 @@ export function PermissionGateView(props: {
 
   useEffect(() => {
     mountedRef.current = true
-    console.log(`[PermissionGate] mounted env=${String(Script.env)}, scheduling guide sheet`)
     const timer = setTimeout(() => {
       if (mountedRef.current && !handlingRef.current && phaseRef.current === "guide") {
         showSheetRef.current = true
         setShowSheet(true)
-        console.log("[PermissionGate] guide sheet presented")
       }
     }, 260)
 
@@ -117,7 +115,6 @@ export function PermissionGateView(props: {
               return
             }
             if (hasFileSystemAccessNow()) {
-              console.log("[PermissionGate] fileSystem granted externally, entering app")
               handlingRef.current = true
               showSheetRef.current = false
               setShowSheet(false)
@@ -140,19 +137,12 @@ export function PermissionGateView(props: {
     handlingRef.current = true
     try {
       if (fromSheet) {
-        const dismissStart = Date.now()
         await waitForSheetDismiss()
-        console.log(
-          `[PermissionGate] guide sheet dismissed in ${Date.now() - dismissStart}ms, waiting settle`
-        )
         // 等待 UIKit 底层 presentedViewController 动画完全释放后再触发原生权限弹窗
         await delay(300)
       }
       if (!mountedRef.current) return
       setPhase("requesting")
-      console.log(
-        `[PermissionGate] calling requestAllScriptPermissions (fromSheet=${fromSheet}, env=${String(Script.env)})`
-      )
       const granted = await requestAllScriptPermissions()
       if (!mountedRef.current) return
 
@@ -172,7 +162,7 @@ export function PermissionGateView(props: {
         })
       } catch {}
     } catch (e: any) {
-      console.log("[PermissionGate] runPermissionRequest error:", e?.message ?? e)
+      console.error("[PermissionGate] runPermissionRequest error:", e?.message ?? e)
       handlingRef.current = false
       if (mountedRef.current) {
         setPhase("denied")
@@ -181,13 +171,11 @@ export function PermissionGateView(props: {
   }
 
   const handleAgree = () => {
-    console.log("[PermissionGate] user agreed from guide sheet")
     void runPermissionRequest(true)
   }
 
   const handleDirectRequest = () => {
     triggerStandardHaptic("light")
-    console.log("[PermissionGate] user tapped direct request button")
     void runPermissionRequest(false)
   }
 
@@ -205,7 +193,6 @@ export function PermissionGateView(props: {
     showSheetRef.current = false
     setShowSheet(false)
     setPhase("idle")
-    console.log("[PermissionGate] user closed guide sheet, staying in home gate")
   }
 
   if (phase === "ready") {
@@ -291,7 +278,6 @@ export function PermissionGateView(props: {
         sheet={{
           isPresented: showSheet,
           onChanged: (val: boolean) => {
-            console.log(`[PermissionGate] sheet onChanged: ${val}`)
             if (!val) {
               resolveSheetDismissed()
               if (showSheetRef.current) {

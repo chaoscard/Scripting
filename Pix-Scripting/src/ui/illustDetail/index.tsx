@@ -20,7 +20,6 @@ import {
   RelatedUsersSheet,
 } from "../components"
 import { CommentsSheet } from "../comments"
-import { IllustAISheet } from "../aiSheet"
 import { loadSettings } from "../../store/settings"
 import { useIllustDetailState } from "./useIllustDetailState"
 import { IllustMediaViewport } from "./IllustMediaViewport"
@@ -64,8 +63,11 @@ export function IllustDetailView(props: { illustID: number }) {
     quickActionEnabled,
     quickActionType,
     showComments,
-    showAISheet,
-    aiMode,
+    translateActive,
+    translatePages,
+    translateOverlayVisible,
+    translateFontScale,
+    savingTranslated,
     showBookmarkDetail,
     showRelatedUsers,
     mediaReady,
@@ -133,6 +135,17 @@ export function IllustDetailView(props: { illustID: number }) {
 
   const current = illust
 
+  const hasTranslatedPages = Object.values(translatePages).some(
+    (p) => Boolean(p?.bubbles && p.bubbles.length > 0)
+  )
+  const hasUntranslatedPages = (() => {
+    for (let i = 0; i < pageCount; i++) {
+      const p = translatePages[i]
+      if (!p?.done || p.error) return true
+    }
+    return false
+  })()
+
   const toolbarProps: IllustToolbarActionsProps = {
     illust: current,
     isAppleMusic,
@@ -162,10 +175,17 @@ export function IllustDetailView(props: { illustID: number }) {
     onDownloadIllustToZip: () => void actions.handleDownloadIllustToZip(),
     onDownloadManga: (format) => void actions.handleDownloadManga(format),
     onShowComments: () => actions.setShowComments(true),
-    onOpenAI: (mode) => {
-      actions.setAIMode(mode)
-      actions.setShowAISheet(true)
-    },
+    translateActive,
+    translateOverlayVisible,
+    hasTranslatedPages,
+    hasUntranslatedPages,
+    savingTranslated,
+    onStartTranslation: actions.startTranslation,
+    onExitTranslation: actions.exitTranslation,
+    onToggleTranslateOverlay: actions.toggleTranslateOverlay,
+    onTranslateAllPages: () => void actions.translateAllPages(),
+    onAdjustTranslateFontScale: actions.adjustTranslateFontScale,
+    onSaveTranslatedImages: () => void actions.saveTranslatedImagesToAlbum(),
   }
 
   return (
@@ -189,16 +209,22 @@ export function IllustDetailView(props: { illustID: number }) {
         }}
       >
         <VStack alignment="leading" spacing={12} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-          {/* 大图区：动图走播放器；图片无限向下滚动展示全部页 */}
+          {/* 大图区：动图走播放器；图片无限向下滚动展示全部页，支持原位翻译 */}
           <IllustMediaViewport
             illust={current}
             quality={quality}
             pageCount={pageCount}
             pageURLs={pageURLs}
             pageAspect={pageAspect}
+            translateActive={translateActive}
+            translatePages={translatePages}
+            translateOverlayVisible={translateOverlayVisible}
+            translateFontScale={translateFontScale}
             onMediaReady={() => actions.handleMainImageLoaded()}
             onMainImageLoaded={actions.handleMainImageLoaded}
             onOpenGallery={actions.openGallery}
+            onTranslatePage={(idx, force) => void actions.translatePage(idx, force)}
+            onToggleBubbleVisibility={actions.toggleBubbleVisibility}
           />
 
           {/* 元数据区：标题、指标、简介、标签、漫画话数翻页器 */}
@@ -242,22 +268,6 @@ export function IllustDetailView(props: { illustID: number }) {
             ),
             isPresented: showComments,
             onChanged: actions.setShowComments,
-          }}
-        />
-
-        {/* AI 助手面板 */}
-        <VStack
-          sheet={{
-            content: (
-              <IllustAISheet
-                illust={current}
-                mode={aiMode}
-                isPresented={showAISheet}
-                onChanged={actions.setShowAISheet}
-              />
-            ),
-            isPresented: showAISheet,
-            onChanged: actions.setShowAISheet,
           }}
         />
 

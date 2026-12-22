@@ -47,6 +47,7 @@ import {
   TAB_CONTENT_DEFS,
   useTabNavigation,
 } from "./TabShellShared"
+import { getRootTranslationHost } from "../translation/localTranslator"
 import "./routes"
 
 function LaunchExperienceView() {
@@ -140,6 +141,7 @@ export function RootView() {
   const [isReady, setIsReady] = useState(() => hasAppLaunchedOnce)
   const [activeStartupSheet, setActiveStartupSheet] = useState<StartupSheetType>("none")
   const [settings, setSettings] = useState(() => loadSettings())
+  const rootTranslationHost = useMemo(() => getRootTranslationHost(), [])
 
   useEffect(() => {
     return onSettingsChanged(() => {
@@ -314,6 +316,7 @@ export function RootView() {
       scrollEdgeEffectHidden={topBarEdge.scrollEdgeEffectHidden}
       preferredColorScheme={preferredColorScheme}
       environments={{ colorScheme: preferredColorScheme }}
+      translationHost={rootTranslationHost ?? undefined}
       sheet={{
         isPresented: activeStartupSheet !== "none",
         onChanged: (val: boolean) => {

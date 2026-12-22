@@ -2,7 +2,16 @@ import type { VirtualNode } from "scripting"
 import type { PixivIllustration } from "../../types"
 import type { IllustAmbientPalette } from "../../image/colorExtractor"
 import type { FollowRestrict } from "../../store/userFollow"
-import type { IllustAIMode } from "../aiSheet"
+import type { OCRBubble } from "../../translation/ocrCanvas"
+
+export interface IllustPageTranslationState {
+  filePath?: string | null
+  bubbles?: OCRBubble[]
+  done?: boolean
+  loading?: boolean
+  error?: string | null
+  hiddenBubbleIndices?: number[]
+}
 
 export interface IllustDetailState {
   illustID: number
@@ -24,8 +33,11 @@ export interface IllustDetailState {
   followLoading: boolean
   showRelatedUsers: boolean
   showComments: boolean
-  showAISheet: boolean
-  aiMode: IllustAIMode
+  translateActive: boolean
+  translatePages: Record<number, IllustPageTranslationState>
+  translateOverlayVisible: boolean
+  translateFontScale: number
+  savingTranslated: boolean
   quality: "medium" | "large" | "original"
   mediaReady: boolean
   downloading: boolean
@@ -59,8 +71,14 @@ export interface IllustDetailActions {
   setBookmarkLongPressLocked: (locked: boolean) => void
   setShowBookmarkDetail: (show: boolean) => void
   setShowComments: (show: boolean) => void
-  setShowAISheet: (show: boolean) => void
-  setAIMode: (mode: IllustAIMode) => void
+  startTranslation: () => void
+  exitTranslation: () => void
+  translatePage: (pageIndex: number, force?: boolean) => Promise<void>
+  translateAllPages: () => Promise<void>
+  toggleTranslateOverlay: () => void
+  adjustTranslateFontScale: (delta: number) => void
+  toggleBubbleVisibility: (pageIndex: number, bubbleIndex: number) => void
+  saveTranslatedImagesToAlbum: () => Promise<void>
   setShowRelatedUsers: (show: boolean) => void
   setBookmarked: (bookmarked: boolean) => void
   incrementCommentCount: () => void

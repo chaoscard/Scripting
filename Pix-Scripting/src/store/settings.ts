@@ -53,7 +53,6 @@ export const HAPTIC_FEEDBACK_PREFERENCE_VALUES: ReadonlyArray<HapticFeedbackPref
   "off",
 ]
 export type ImageBatchConcurrency = number
-export type AITranslateConcurrency = number
 export type ImageFadeInDuration = number
 export type BlurCrossFadeDuration = number
 export type BlurCrossFadeRadius = number
@@ -207,7 +206,6 @@ export interface AppSettings {
   imageForegroundConcurrency: number
   imagePrefetchConcurrency: number
   enableViewportPreemption: boolean
-  aiTranslateConcurrency: AITranslateConcurrency
   imageFadeInDuration: ImageFadeInDuration
   blurCrossFadeDuration: BlurCrossFadeDuration
   blurCrossFadeRadius: BlurCrossFadeRadius
@@ -321,7 +319,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   imageForegroundConcurrency: 10,
   imagePrefetchConcurrency: 15,
   enableViewportPreemption: true,
-  aiTranslateConcurrency: 4,
   imageFadeInDuration: 80,
   blurCrossFadeDuration: 80,
   blurCrossFadeRadius: 2,
@@ -638,7 +635,6 @@ function parseSettings(stored: Partial<AppSettings> & Record<string, unknown>): 
       stored?.enableViewportPreemption,
       DEFAULT_SETTINGS.enableViewportPreemption
     ),
-    aiTranslateConcurrency: clampNum(stored?.aiTranslateConcurrency, 1, 6, DEFAULT_SETTINGS.aiTranslateConcurrency),
     imageFadeInDuration: clampNum(stored?.imageFadeInDuration, 1, 500, DEFAULT_SETTINGS.imageFadeInDuration),
     blurCrossFadeDuration: clampNum(stored?.blurCrossFadeDuration, 0, 250, DEFAULT_SETTINGS.blurCrossFadeDuration),
     blurCrossFadeRadius: clampNum(stored?.blurCrossFadeRadius, 0, 30, DEFAULT_SETTINGS.blurCrossFadeRadius, 0.1),
