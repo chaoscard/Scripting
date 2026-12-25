@@ -141,7 +141,7 @@ export function RootView() {
   const [isReady, setIsReady] = useState(() => hasAppLaunchedOnce)
   const [activeStartupSheet, setActiveStartupSheet] = useState<StartupSheetType>("none")
   const [settings, setSettings] = useState(() => loadSettings())
-  const rootTranslationHost = useMemo(() => getRootTranslationHost(), [])
+  const rootTranslationHost = useMemo(() => getRootTranslationHost(), [settings.mockFreeUser])
 
   useEffect(() => {
     return onSettingsChanged(() => {

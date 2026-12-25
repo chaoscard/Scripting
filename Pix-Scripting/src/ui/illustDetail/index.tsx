@@ -1,6 +1,8 @@
 import {
   Device,
+  HStack,
   ScrollView,
+  Spacer,
   VStack,
   ZStack,
 } from "scripting"
@@ -10,6 +12,7 @@ import {
 } from "../components/pageChrome"
 import { useDualRoute } from "../DualRouteContext"
 import { useLayoutMetrics } from "../Hooks"
+import { useFloatingCapsuleHeight } from "../bottomAccessory"
 import { addBookmark, bookmarkDetail, bookmarkTags } from "../../api/pixiv"
 import { session } from "../../api/session"
 import { updateHistoryBookmark } from "../../store/history"
@@ -25,7 +28,10 @@ import { useIllustDetailState } from "./useIllustDetailState"
 import { IllustMediaViewport } from "./IllustMediaViewport"
 import { IllustMetaSection } from "./IllustMetaSection"
 import { IllustToolbarActionsProps, renderIllustToolbarActions } from "./IllustToolbarActions"
-import { IllustQuickActionButton } from "./IllustQuickActionButton"
+import {
+  IllustQuickActionButton,
+  IllustTranslateActionButton,
+} from "./IllustQuickActionButton"
 import { IllustRelatedSection } from "./IllustRelatedSection"
 import { IllustAuthorCard } from "./IllustAuthorCard"
 
@@ -33,6 +39,7 @@ export function IllustDetailView(props: { illustID: number }) {
   const { state, actions } = useIllustDetailState(props.illustID)
   // 分栏外壳的右栏：作品标题交给导航栏（左栏 / iPhone 保持空标题，维持原样）
   const layout = useLayoutMetrics()
+  const capsuleHeight = useFloatingCapsuleHeight()
   const { isDetailPane, isSplitViewActive } = useDualRoute()
   const isFullScreenPad =
     Device.isiPad &&
@@ -63,6 +70,11 @@ export function IllustDetailView(props: { illustID: number }) {
     quickActionEnabled,
     quickActionType,
     showComments,
+    translateActive,
+    translatePages,
+    translateOverlayVisible,
+    translateFontScale,
+    savingTranslated,
     showBookmarkDetail,
     showRelatedUsers,
     mediaReady,
@@ -130,6 +142,18 @@ export function IllustDetailView(props: { illustID: number }) {
 
   const current = illust
 
+  const hasTranslatedPages = Object.values(translatePages).some(
+    (p) => Boolean(p?.bubbles && p.bubbles.length > 0)
+  )
+  const isTranslating = Object.values(translatePages).some((p) => Boolean(p?.loading))
+  const hasUntranslatedPages = (() => {
+    for (let i = 0; i < pageCount; i++) {
+      const p = translatePages[i]
+      if (!p?.done || p.error) return true
+    }
+    return false
+  })()
+
   const toolbarProps: IllustToolbarActionsProps = {
     illust: current,
     isAppleMusic,
@@ -159,11 +183,72 @@ export function IllustDetailView(props: { illustID: number }) {
     onDownloadIllustToZip: () => void actions.handleDownloadIllustToZip(),
     onDownloadManga: (format) => void actions.handleDownloadManga(format),
     onShowComments: () => actions.setShowComments(true),
+    translateActive,
+    translateOverlayVisible,
+    hasTranslatedPages,
+    hasUntranslatedPages,
+    savingTranslated,
+    onStartTranslation: actions.startTranslation,
+    onExitTranslation: actions.exitTranslation,
+    onToggleTranslateOverlay: actions.toggleTranslateOverlay,
+    onTranslateAllPages: () => void actions.translateAllPages(),
+    onAdjustTranslateFontScale: actions.adjustTranslateFontScale,
+    onSaveTranslatedImages: () => void actions.saveTranslatedImagesToAlbum(),
   }
+
+  const showQuickButton = !isAppleMusic && quickActionEnabled
+  const showTranslateButton = translateActive && current.type !== "ugoira"
+  const quickButtonNode = showQuickButton ? (
+    <IllustQuickActionButton
+      illust={current}
+      isAppleMusic={isAppleMusic}
+      quickActionEnabled={quickActionEnabled}
+      quickActionType={quickActionType}
+      quickActionPos={quickActionPos}
+      bookmarked={bookmarked}
+      bookmarkLoading={bookmarkLoading}
+      bookmarkLongPressLocked={bookmarkLongPressLocked}
+      followed={followed}
+      followRestrict={followRestrict}
+      followLoading={followLoading}
+      downloading={downloading}
+      pageCount={pageCount}
+      onToggleBookmark={() => void actions.toggleBookmark()}
+      onBookmarkLongPress={actions.handleBookmarkLongPress}
+      onSetBookmarkLongPressLocked={actions.setBookmarkLongPressLocked}
+      onToggleFollow={() => void actions.toggleFollow()}
+      onFollowWithVisibility={(restrict) => void actions.followWithVisibility(restrict)}
+      onDownloadUgoira={() => void actions.handleDownloadUgoira()}
+      onDownloadUgoiraZip={() => void actions.handleDownloadUgoiraZip()}
+      onDownloadIllustToAlbum={() => void actions.handleDownloadIllustToAlbum()}
+      onDownloadIllustToZip={() => void actions.handleDownloadIllustToZip()}
+      onDownloadManga={(format) => void actions.handleDownloadManga(format)}
+    />
+  ) : null
+  const translateButtonNode = showTranslateButton ? (
+    <IllustTranslateActionButton
+      illust={current}
+      translateActive={translateActive}
+      translateOverlayVisible={translateOverlayVisible}
+      isTranslating={isTranslating}
+      hasTranslatedPages={hasTranslatedPages}
+      hasUntranslatedPages={hasUntranslatedPages}
+      savingTranslated={savingTranslated}
+      pageCount={pageCount}
+      onToggleTranslateOverlay={actions.toggleTranslateOverlay}
+      onTranslateAllPages={() => void actions.translateAllPages()}
+      onAdjustTranslateFontScale={actions.adjustTranslateFontScale}
+      onSaveTranslatedImages={() => void actions.saveTranslatedImagesToAlbum()}
+      onExitTranslation={actions.exitTranslation}
+    />
+  ) : null
+  const leadingFloatNode = quickActionPos === "leading" ? quickButtonNode : translateButtonNode
+  const trailingFloatNode = quickActionPos === "leading" ? translateButtonNode : quickButtonNode
+  const floatingBottomPadding = 24 + (isAppleMusic ? capsuleHeight : 0)
 
   return (
     <ZStack
-      alignment={quickActionPos === "leading" ? "bottomLeading" : "bottomTrailing"}
+      alignment="bottom"
       toolbarBackground={PAGE_TOOLBAR_BACKGROUND}
       toolbarBackgroundVisibility={PAGE_TOOLBAR_BACKGROUND_VISIBILITY}
     >
@@ -182,16 +267,22 @@ export function IllustDetailView(props: { illustID: number }) {
         }}
       >
         <VStack alignment="leading" spacing={12} frame={{ maxWidth: "infinity", alignment: "leading" }}>
-          {/* 大图区：动图走播放器；图片无限向下滚动展示全部页 */}
+          {/* 大图区：动图走播放器；图片无限向下滚动展示全部页，支持原位翻译 */}
           <IllustMediaViewport
             illust={current}
             quality={quality}
             pageCount={pageCount}
             pageURLs={pageURLs}
             pageAspect={pageAspect}
+            translateActive={translateActive}
+            translatePages={translatePages}
+            translateOverlayVisible={translateOverlayVisible}
+            translateFontScale={translateFontScale}
             onMediaReady={() => actions.handleMainImageLoaded()}
             onMainImageLoaded={actions.handleMainImageLoaded}
             onOpenGallery={actions.openGallery}
+            onTranslatePage={(idx, force) => void actions.translatePage(idx, force)}
+            onToggleBubbleVisibility={actions.toggleBubbleVisibility}
           />
 
           {/* 元数据区：标题、指标、简介、标签、漫画话数翻页器 */}
@@ -280,32 +371,18 @@ export function IllustDetailView(props: { illustID: number }) {
         />
       </ScrollView>
 
-      {/* 3. 悬浮快捷球 */}
-      <IllustQuickActionButton
-        illust={current}
-        isAppleMusic={isAppleMusic}
-        quickActionEnabled={quickActionEnabled}
-        quickActionType={quickActionType}
-        quickActionPos={quickActionPos}
-        bookmarked={bookmarked}
-        bookmarkLoading={bookmarkLoading}
-        bookmarkLongPressLocked={bookmarkLongPressLocked}
-        followed={followed}
-        followRestrict={followRestrict}
-        followLoading={followLoading}
-        downloading={downloading}
-        pageCount={pageCount}
-        onToggleBookmark={() => void actions.toggleBookmark()}
-        onBookmarkLongPress={actions.handleBookmarkLongPress}
-        onSetBookmarkLongPressLocked={actions.setBookmarkLongPressLocked}
-        onToggleFollow={() => void actions.toggleFollow()}
-        onFollowWithVisibility={(restrict) => void actions.followWithVisibility(restrict)}
-        onDownloadUgoira={() => void actions.handleDownloadUgoira()}
-        onDownloadUgoiraZip={() => void actions.handleDownloadUgoiraZip()}
-        onDownloadIllustToAlbum={() => void actions.handleDownloadIllustToAlbum()}
-        onDownloadIllustToZip={() => void actions.handleDownloadIllustToZip()}
-        onDownloadManga={(format) => void actions.handleDownloadManga(format)}
-      />
+      {/* 3. 悬浮快捷球与对侧翻译球 */}
+      {leadingFloatNode || trailingFloatNode ? (
+        <HStack
+          alignment="center"
+          frame={{ maxWidth: "infinity" }}
+          padding={{ bottom: floatingBottomPadding, horizontal: 30 }}
+        >
+          {leadingFloatNode}
+          <Spacer />
+          {trailingFloatNode}
+        </HStack>
+      ) : null}
     </ZStack>
   )
 }

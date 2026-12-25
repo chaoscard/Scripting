@@ -3,7 +3,8 @@ import {
   Group,
   Image,
   LongPressGesture,
-  VStack,
+  Menu,
+  ProgressView,
   ZStack,
 } from "scripting"
 import type { PixivIllustration } from "../../types"
@@ -200,20 +201,74 @@ export function IllustQuickActionButton(props: IllustQuickActionButtonProps) {
   }
 
   return (
-    <VStack
-      padding={{
-        bottom: 24,
-        leading: quickActionPos === "leading" ? 30 : 0,
-        trailing: quickActionPos === "trailing" ? 30 : 0,
-      }}
+    <Button
+      buttonStyle="plain"
+      disabled={disabled}
+      action={action}
+      contextMenu={contextMenu}
+      simultaneousGesture={gesture}
     >
-      <Button
-        buttonStyle="plain"
-        disabled={disabled}
-        action={action}
-        contextMenu={contextMenu}
-        simultaneousGesture={gesture}
+      <ZStack
+        alignment="center"
+        frame={{ width: 46, height: 46 }}
+        glassEffect={appInteractiveGlass("circle")}
+        contentShape="circle"
+        shadow={shadowFloat}
       >
+        <Image
+          systemName={iconName}
+          font="title2"
+          fontWeight="medium"
+          foregroundStyle={iconColor}
+        />
+      </ZStack>
+    </Button>
+  )
+}
+
+export interface IllustTranslateActionButtonProps {
+  illust: PixivIllustration | null
+  translateActive: boolean
+  translateOverlayVisible: boolean
+  isTranslating: boolean
+  hasTranslatedPages: boolean
+  hasUntranslatedPages: boolean
+  savingTranslated: boolean
+  pageCount: number
+  onToggleTranslateOverlay: () => void
+  onTranslateAllPages: () => void
+  onAdjustTranslateFontScale: (delta: number) => void
+  onSaveTranslatedImages: () => void
+  onExitTranslation: () => void
+}
+
+/**
+ * 导航栏开启翻译后在快捷操作按钮对侧出现的悬浮翻译操作球。
+ */
+export function IllustTranslateActionButton(props: IllustTranslateActionButtonProps) {
+  const {
+    illust,
+    translateActive,
+    translateOverlayVisible,
+    isTranslating,
+    hasTranslatedPages,
+    hasUntranslatedPages,
+    savingTranslated,
+    pageCount,
+    onToggleTranslateOverlay,
+    onTranslateAllPages,
+    onAdjustTranslateFontScale,
+    onSaveTranslatedImages,
+    onExitTranslation,
+  } = props
+
+  if (!translateActive || !illust || illust.type === "ugoira") return null
+
+  const busy = isTranslating || savingTranslated
+
+  return (
+    <Menu
+      label={
         <ZStack
           alignment="center"
           frame={{ width: 46, height: 46 }}
@@ -221,14 +276,60 @@ export function IllustQuickActionButton(props: IllustQuickActionButtonProps) {
           contentShape="circle"
           shadow={shadowFloat}
         >
-          <Image
-            systemName={iconName}
-            font="title2"
-            fontWeight="medium"
-            foregroundStyle={iconColor}
-          />
+          {busy ? (
+            <ProgressView progressViewStyle="circular" />
+          ) : (
+            <Image
+              systemName="translate"
+              font="headline"
+              fontWeight="semibold"
+              foregroundStyle={translateOverlayVisible ? "tintColor" : "label"}
+            />
+          )}
         </ZStack>
-      </Button>
-    </VStack>
+      }
+    >
+      {hasTranslatedPages ? (
+        <Button
+          title={translateOverlayVisible ? "隐藏译文" : "显示译文"}
+          systemImage={translateOverlayVisible ? "eye.slash" : "eye"}
+          action={onToggleTranslateOverlay}
+        />
+      ) : null}
+      {pageCount > 1 && hasUntranslatedPages ? (
+        <Button
+          title="翻译全部"
+          systemImage="wand.and.stars"
+          action={onTranslateAllPages}
+        />
+      ) : null}
+      {hasTranslatedPages ? (
+        <Button
+          title="放大字号"
+          systemImage="textformat.size.larger"
+          action={() => onAdjustTranslateFontScale(0.1)}
+        />
+      ) : null}
+      {hasTranslatedPages ? (
+        <Button
+          title="缩小字号"
+          systemImage="textformat.size.smaller"
+          action={() => onAdjustTranslateFontScale(-0.1)}
+        />
+      ) : null}
+      {hasTranslatedPages ? (
+        <Button
+          title={savingTranslated ? "保存中…" : "保存译图"}
+          systemImage="square.and.arrow.down"
+          disabled={savingTranslated}
+          action={onSaveTranslatedImages}
+        />
+      ) : null}
+      <Button
+        title="退出翻译"
+        systemImage="xmark.circle"
+        action={onExitTranslation}
+      />
+    </Menu>
   )
 }

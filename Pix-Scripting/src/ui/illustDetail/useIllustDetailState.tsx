@@ -1,4 +1,6 @@
 import {
+  Canvas,
+  ImageRenderer,
   Navigation,
   useCallback,
   useEffect,
@@ -18,6 +20,7 @@ import {
 } from "../../api/pixiv"
 import { session } from "../../api/session"
 import { triggerHaptic } from "../../platform/haptics"
+import { isScriptingPro } from "../../platform/pro"
 import {
   downloadIllustToAlbum,
   exportIllustToZip,
@@ -30,6 +33,7 @@ import {
   cachedFilePath,
   cardThumbUrlOf,
   imageUrlOf,
+  loadImage,
   pageThumbUrlOf,
   prefetch,
   resolveIllustUnderlayUrl,
@@ -73,9 +77,21 @@ import { useAsyncGuard, useIllustBookmark, useLatest, useOpenBookmarkDetailListe
 import { renderAmbientBackground, recordActiveAmbientImageUrl, getLastActiveAmbientImageUrl } from "../ambient"
 import type { PixivIllustration } from "../../types"
 import { IllustGalleryView } from "../IllustGalleryView"
+import { saveImageToPixivAlbum, withAlbumKeepAlive } from "../../downloader/photoAlbum"
+import {
+  detectLikelySourceLanguage,
+  extractAndTranslateImageBubbles,
+  extractImageBubbles,
+  isMeaningfulTranslation,
+  isSystemTranslationAvailable,
+  translateTextsLocally,
+  type ExtractedImageBubble,
+} from "../../translation/localTranslator"
+import { drawOCROverlay } from "../../translation/ocrCanvas"
 import type {
   IllustDetailActions,
   IllustDetailState,
+  IllustPageTranslationState,
 } from "./types"
 
 declare const ShareSheet: any
@@ -193,6 +209,15 @@ export function useIllustDetailState(illustID: number): {
     setShowRelatedUsers(true)
   })
   const [showComments, setShowComments] = useState(false)
+  const [translateActive, setTranslateActive] = useState(false)
+  const [translatePages, setTranslatePages] = useState<Record<number, IllustPageTranslationState>>({})
+  const translatePagesRef = useRef<Record<number, IllustPageTranslationState>>({})
+  translatePagesRef.current = translatePages
+  const [translateOverlayVisible, setTranslateOverlayVisible] = useState(true)
+  const [translateFontScale, setTranslateFontScale] = useState(1.0)
+  const [savingTranslated, setSavingTranslated] = useState(false)
+  const translateSeqRef = useRef(0)
+  const translateAliveRef = useRef(true)
   const [quality, setQuality] = useState(() => getDetailImageQuality())
   const [mediaReady, setMediaReady] = useState(false)
   const [downloading, setDownloading] = useState(false)
@@ -769,6 +794,507 @@ export function useIllustDetailState(illustID: number): {
         })
       : null
 
+  useEffect(() => {
+    translateAliveRef.current = true
+    return () => {
+      translateAliveRef.current = false
+      translateSeqRef.current++
+    }
+  }, [])
+
+  useEffect(() => {
+    translateSeqRef.current++
+    setTranslateActive(false)
+    setTranslatePages({})
+    setTranslateOverlayVisible(true)
+    setTranslateFontScale(1.0)
+    setSavingTranslated(false)
+  }, [illustID])
+
+  const resolveOCRImageFile = useCallback(async (cur: PixivIllustration, pageIndex: number): Promise<string | null> => {
+    const originalUrl = imageUrlOf(cur, pageIndex, "original")
+    const largeUrl = imageUrlOf(cur, pageIndex, "large")
+    const displayUrl = imageUrlOf(cur, pageIndex, quality)
+    const candidates = Array.from(
+      new Set(
+        [
+          originalUrl && cachedFilePath(originalUrl) ? originalUrl : null,
+          quality === "original" ? originalUrl : null,
+          largeUrl,
+          originalUrl,
+          displayUrl,
+        ].filter((u): u is string => Boolean(u))
+      )
+    )
+    for (const url of candidates) {
+      const cached = cachedFilePath(url)
+      if (cached) return cached
+      try {
+        const loaded = await loadImage(url, -4500 + pageIndex)
+        if (loaded) return loaded
+      } catch {}
+    }
+    return null
+  }, [quality])
+
+  const translatePage = useCallback(async (pageIndex: number, force = false) => {
+    const cur = illustRef.current
+    if (!cur || cur.type === "ugoira") return
+    const total = Math.max(1, cur.page_count || 1, cur.meta_pages?.length || 1)
+    const existing = translatePagesRef.current[pageIndex]
+    if (!force && existing?.done) return
+    if (existing?.loading) return
+
+    if (!isScriptingPro()) {
+      setTranslatePages((prev) => ({
+        ...prev,
+        [pageIndex]: {
+          ...prev[pageIndex],
+          loading: false,
+          error: "翻译需要 Scripting PRO 会员",
+        },
+      }))
+      return
+    }
+
+    if (!isSystemTranslationAvailable()) {
+      setTranslatePages((prev) => ({
+        ...prev,
+        [pageIndex]: {
+          ...prev[pageIndex],
+          loading: false,
+          error: "当前环境暂不支持翻译",
+        },
+      }))
+      return
+    }
+
+    const runSeq = translateSeqRef.current
+    const isCancelled = () => !translateAliveRef.current || translateSeqRef.current !== runSeq
+
+    setTranslatePages((prev) => ({
+      ...prev,
+      [pageIndex]: {
+        ...prev[pageIndex],
+        loading: true,
+        error: null,
+      },
+    }))
+
+    try {
+      const filePath = await resolveOCRImageFile(cur, pageIndex)
+      if (isCancelled()) return
+      if (!filePath) throw new Error("图片加载失败，点击重试")
+
+      const bubbles = await extractAndTranslateImageBubbles(filePath, {
+        isCancelled,
+      })
+      if (isCancelled()) return
+
+      if (bubbles.length === 0) {
+        setTranslatePages((prev) => ({
+          ...prev,
+          [pageIndex]: {
+            ...prev[pageIndex],
+            filePath,
+            bubbles: [],
+            done: true,
+            loading: false,
+            error: total <= 1 ? "未在图片中识别到文字" : null,
+          },
+        }))
+        return
+      }
+
+      setTranslatePages((prev) => ({
+        ...prev,
+        [pageIndex]: {
+          filePath,
+          bubbles,
+          done: true,
+          loading: false,
+          error: null,
+          hiddenBubbleIndices: [],
+        },
+      }))
+      triggerHaptic("success")
+    } catch (e: any) {
+      if (isCancelled()) return
+      setTranslatePages((prev) => ({
+        ...prev,
+        [pageIndex]: {
+          ...prev[pageIndex],
+          loading: false,
+          error: e?.message || "翻译失败，点击重试",
+        },
+      }))
+    }
+  }, [resolveOCRImageFile])
+
+  const translateAllPages = useCallback(async (forceAll = false) => {
+    const cur = illustRef.current
+    if (!cur || cur.type === "ugoira") return
+    const total = Math.max(1, cur.page_count || 1, cur.meta_pages?.length || 1)
+    if (total === 1) {
+      await translatePage(0, forceAll)
+      return
+    }
+
+    if (!isScriptingPro()) {
+      setTranslatePages((prev) => ({
+        ...prev,
+        0: {
+          ...prev[0],
+          loading: false,
+          error: "翻译需要 Scripting PRO 会员",
+        },
+      }))
+      return
+    }
+
+    if (!isSystemTranslationAvailable()) {
+      setTranslatePages((prev) => ({
+        ...prev,
+        0: {
+          ...prev[0],
+          loading: false,
+          error: "当前环境暂不支持翻译",
+        },
+      }))
+      return
+    }
+
+    const targetIndices: number[] = []
+    for (let i = 0; i < total; i++) {
+      const existing = translatePagesRef.current[i]
+      if (forceAll || !existing?.done || existing.error) {
+        targetIndices.push(i)
+      }
+    }
+    if (targetIndices.length === 0) return
+
+    const runSeq = ++translateSeqRef.current
+    const isCancelled = () => !translateAliveRef.current || translateSeqRef.current !== runSeq
+
+    setTranslatePages((prev) => {
+      const next: Record<number, IllustPageTranslationState> = { ...prev }
+      for (const idx of targetIndices) {
+        next[idx] = {
+          ...next[idx],
+          loading: true,
+          error: null,
+        }
+      }
+      return next
+    })
+
+    const groups: number[][] = []
+    if (targetIndices.length <= 8) {
+      groups.push(targetIndices)
+    } else {
+      groups.push(targetIndices.slice(0, 4))
+      for (let start = 4; start < targetIndices.length; start += 6) {
+        groups.push(targetIndices.slice(start, start + 6))
+      }
+    }
+
+    let sharedSource: string | undefined
+    let anyTranslated = false
+
+    for (let gIdx = 0; gIdx < groups.length; gIdx++) {
+      if (isCancelled()) return
+      const group = groups[gIdx]
+      const extractedPages: Array<{
+        pageIndex: number
+        filePath: string
+        bubbles: ExtractedImageBubble[]
+      }> = []
+
+      for (const pageIndex of group) {
+        if (isCancelled()) return
+        try {
+          const filePath = await resolveOCRImageFile(cur, pageIndex)
+          if (isCancelled()) return
+          if (!filePath) {
+            setTranslatePages((prev) => ({
+              ...prev,
+              [pageIndex]: {
+                ...prev[pageIndex],
+                loading: false,
+                error: "图片加载失败，点击重试",
+              },
+            }))
+            continue
+          }
+
+          const extracted = await extractImageBubbles(filePath, { isCancelled })
+          if (isCancelled()) return
+
+          if (extracted.length === 0) {
+            setTranslatePages((prev) => ({
+              ...prev,
+              [pageIndex]: {
+                ...prev[pageIndex],
+                filePath,
+                bubbles: [],
+                done: true,
+                loading: false,
+                error: null,
+              },
+            }))
+            continue
+          }
+
+          extractedPages.push({ pageIndex, filePath, bubbles: extracted })
+        } catch (e: any) {
+          if (isCancelled()) return
+          setTranslatePages((prev) => ({
+            ...prev,
+            [pageIndex]: {
+              ...prev[pageIndex],
+              loading: false,
+              error: e?.message || "文字识别失败，点击重试",
+            },
+          }))
+        }
+      }
+
+      if (extractedPages.length === 0 || isCancelled()) continue
+
+      const allOriginals: string[] = []
+      const pageRanges: Array<{ pageIndex: number; filePath: string; bubbles: ExtractedImageBubble[]; offset: number }> = []
+      for (const p of extractedPages) {
+        pageRanges.push({ ...p, offset: allOriginals.length })
+        for (const b of p.bubbles) {
+          allOriginals.push(b.original)
+        }
+      }
+
+      if (!sharedSource) {
+        sharedSource = detectLikelySourceLanguage(allOriginals.join("\n").slice(0, 6000))
+      }
+
+      try {
+        if (gIdx > 0) {
+          await new Promise<void>((resolve) => {
+            setTimeout(() => resolve(), 180)
+          })
+          if (isCancelled()) return
+        }
+        const translatedAll = await translateTextsLocally(allOriginals, {
+          source: sharedSource,
+          isCancelled,
+        })
+        if (isCancelled()) return
+
+        setTranslatePages((prev) => {
+          const next: Record<number, IllustPageTranslationState> = { ...prev }
+          for (const range of pageRanges) {
+            const mergedBubbles = []
+            for (let j = 0; j < range.bubbles.length; j++) {
+              const b = range.bubbles[j]
+              const tr = translatedAll[range.offset + j] || ""
+              if (!isMeaningfulTranslation(b.original, tr)) continue
+              mergedBubbles.push({
+                box_2d: b.box_2d,
+                textRect: b.textRect,
+                lineHeightNorm: b.lineHeightNorm,
+                fillMode: b.fillMode,
+                fillColor: b.fillColor,
+                textColor: b.textColor,
+                original: b.original,
+                translation: tr.trim(),
+              })
+            }
+            next[range.pageIndex] = {
+              filePath: range.filePath,
+              bubbles: mergedBubbles,
+              done: true,
+              loading: false,
+              error: null,
+              hiddenBubbleIndices: [],
+            }
+          }
+          return next
+        })
+        anyTranslated = true
+      } catch (e: any) {
+        if (isCancelled()) return
+        const msg = e?.message || "翻译失败，点击重试"
+        setTranslatePages((prev) => {
+          const next: Record<number, IllustPageTranslationState> = { ...prev }
+          for (const range of pageRanges) {
+            next[range.pageIndex] = {
+              ...next[range.pageIndex],
+              filePath: range.filePath,
+              loading: false,
+              error: msg,
+            }
+          }
+          return next
+        })
+      }
+    }
+
+    if (anyTranslated && !isCancelled()) {
+      triggerHaptic("success")
+    }
+  }, [resolveOCRImageFile, translatePage])
+
+  const startTranslation = useCallback(() => {
+    if (!isScriptingPro()) {
+      try {
+        void Dialog.alert({
+          title: "需要 Scripting PRO",
+          message: "翻译需要 Scripting PRO 会员。",
+        })
+      } catch {}
+      return
+    }
+    triggerHaptic("light")
+    setTranslateActive(true)
+    setTranslateOverlayVisible(true)
+    void translateAllPages(false)
+  }, [translateAllPages])
+
+  const exitTranslation = useCallback(() => {
+    triggerHaptic("light")
+    translateSeqRef.current++
+    setTranslatePages((prev) => {
+      const next: Record<number, IllustPageTranslationState> = {}
+      for (const [k, v] of Object.entries(prev)) {
+        next[Number(k)] = v?.loading ? { ...v, loading: false } : v
+      }
+      return next
+    })
+    setTranslateActive(false)
+  }, [])
+
+  const toggleTranslateOverlay = useCallback(() => {
+    triggerHaptic("selection")
+    setTranslateOverlayVisible((prev) => {
+      const next = !prev
+      if (next) {
+        setTranslatePages((pages) => {
+          let changed = false
+          const updated: Record<number, IllustPageTranslationState> = { ...pages }
+          for (const key of Object.keys(updated)) {
+            const idx = Number(key)
+            if (updated[idx]?.hiddenBubbleIndices?.length) {
+              updated[idx] = { ...updated[idx], hiddenBubbleIndices: [] }
+              changed = true
+            }
+          }
+          return changed ? updated : pages
+        })
+      }
+      return next
+    })
+  }, [])
+
+  const adjustTranslateFontScale = useCallback((delta: number) => {
+    triggerHaptic("selection")
+    setTranslateFontScale((prev) => Math.max(0.7, Math.min(1.5, Number((prev + delta).toFixed(2)))))
+  }, [])
+
+  const toggleBubbleVisibility = useCallback((pageIndex: number, bubbleIndex: number) => {
+    triggerHaptic("selection")
+    setTranslatePages((prev) => {
+      const target = prev[pageIndex]
+      if (!target) return prev
+      const currentHidden = target.hiddenBubbleIndices || []
+      const exists = currentHidden.includes(bubbleIndex)
+      const nextHidden = exists
+        ? currentHidden.filter((i) => i !== bubbleIndex)
+        : [...currentHidden, bubbleIndex]
+      return {
+        ...prev,
+        [pageIndex]: {
+          ...target,
+          hiddenBubbleIndices: nextHidden,
+        },
+      }
+    })
+  }, [])
+
+  const saveTranslatedImagesToAlbum = useCallback(async () => {
+    const cur = illustRef.current
+    if (!cur || savingTranslated) return
+    setSavingTranslated(true)
+    try {
+      let savedCount = 0
+      const downloadQuality = getDownloadImageQuality()
+      const total = Math.max(1, cur.page_count || 1, cur.meta_pages?.length || 1)
+      await withAlbumKeepAlive(async () => {
+        for (let idx = 0; idx < total; idx++) {
+          const pageState = translatePagesRef.current[idx]
+          if (!pageState?.bubbles?.length) continue
+
+          const downloadUrl =
+            imageUrlOf(cur, idx, downloadQuality) ??
+            imageUrlOf(cur, idx, "original") ??
+            imageUrlOf(cur, idx, "large")
+          let targetFilePath = downloadUrl ? cachedFilePath(downloadUrl) : null
+          if (!targetFilePath && downloadUrl) {
+            try {
+              targetFilePath = await loadImage(downloadUrl)
+            } catch {}
+          }
+          if (!targetFilePath) {
+            targetFilePath = pageState.filePath || null
+          }
+          if (!targetFilePath) continue
+
+          const hiddenSet = new Set(pageState.hiddenBubbleIndices || [])
+          let imageToSave: Data | string | null = null
+          if (translateOverlayVisible && pageState.bubbles.length > 0) {
+            try {
+              const img = UIImage.fromFile(targetFilePath)
+              const imgW = img?.width && img.width > 0 ? img.width : (cur.width || 1200)
+              const imgH = img?.height && img.height > 0 ? img.height : (cur.height || 1600)
+              const canvasElement = (
+                <Canvas
+                  frame={{ width: imgW, height: imgH }}
+                  draw={(ctx, size) => {
+                    drawOCROverlay(
+                      ctx,
+                      size,
+                      targetFilePath!,
+                      pageState.bubbles!,
+                      translateOverlayVisible,
+                      hiddenSet,
+                      translateFontScale
+                    )
+                  }}
+                />
+              )
+              const jpegData = await ImageRenderer.toJPEGData(canvasElement, {
+                scale: 1,
+                compressionQuality: 0.98,
+              })
+              if (jpegData) {
+                imageToSave = jpegData
+              }
+            } catch {}
+          }
+          if (!imageToSave) {
+            imageToSave = targetFilePath
+          }
+
+          if (imageToSave) {
+            const ok = await saveImageToPixivAlbum(imageToSave, `${cur.id}_p${idx}_translated.jpg`)
+            if (ok) savedCount++
+          }
+        }
+      })
+      if (savedCount > 0) {
+        triggerHaptic("success")
+      }
+    } finally {
+      setSavingTranslated(false)
+    }
+  }, [savingTranslated, translateOverlayVisible, translateFontScale])
+
   const state: IllustDetailState = {
     illustID,
     illust,
@@ -789,6 +1315,11 @@ export function useIllustDetailState(illustID: number): {
     followLoading,
     showRelatedUsers,
     showComments,
+    translateActive,
+    translatePages,
+    translateOverlayVisible,
+    translateFontScale,
+    savingTranslated,
     quality,
     mediaReady,
     downloading,
@@ -834,6 +1365,14 @@ export function useIllustDetailState(illustID: number): {
     setBookmarkLongPressLocked,
     setShowBookmarkDetail,
     setShowComments,
+    startTranslation,
+    exitTranslation,
+    translatePage,
+    translateAllPages,
+    toggleTranslateOverlay,
+    adjustTranslateFontScale,
+    toggleBubbleVisibility,
+    saveTranslatedImagesToAlbum,
     setShowRelatedUsers,
     setBookmarked,
     incrementCommentCount,

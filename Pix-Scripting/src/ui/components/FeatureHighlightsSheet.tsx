@@ -39,8 +39,8 @@ const FEATURE_LIST: FeatureItem[] = [
   {
     id: "translation",
     title: "离线翻译",
-    subtitle: "系统原生 · 译文 / 双语",
-    description: "小说正文一键切换仅译文、双语对照与原文，零配置离线可用。",
+    subtitle: "系统原生 · 图片与小说",
+    description: "支持图片直接翻译叠加与小说译文/双语切换，零配置离线可用。",
     symbol: "translate",
     iconColor: "white",
     iconBg: "systemPurple",

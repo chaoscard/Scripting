@@ -48,6 +48,17 @@ export interface IllustToolbarActionsProps {
   onDownloadIllustToZip: () => void
   onDownloadManga: (format: "cbz" | "epub") => void
   onShowComments: () => void
+  translateActive: boolean
+  translateOverlayVisible: boolean
+  hasTranslatedPages: boolean
+  hasUntranslatedPages: boolean
+  savingTranslated: boolean
+  onStartTranslation: () => void
+  onExitTranslation: () => void
+  onToggleTranslateOverlay: () => void
+  onTranslateAllPages: () => void
+  onAdjustTranslateFontScale: (delta: number) => void
+  onSaveTranslatedImages: () => void
 }
 
 export function renderIllustToolbarActions(props: IllustToolbarActionsProps): VirtualNode[] {
@@ -80,6 +91,17 @@ export function renderIllustToolbarActions(props: IllustToolbarActionsProps): Vi
     onDownloadIllustToZip,
     onDownloadManga,
     onShowComments,
+    translateActive,
+    translateOverlayVisible,
+    hasTranslatedPages,
+    hasUntranslatedPages,
+    savingTranslated,
+    onStartTranslation,
+    onExitTranslation,
+    onToggleTranslateOverlay,
+    onTranslateAllPages,
+    onAdjustTranslateFontScale,
+    onSaveTranslatedImages,
   } = props
 
   const hideToolbarBookmark = !isAppleMusic && quickActionEnabled && quickActionType === "bookmark"
@@ -224,6 +246,59 @@ export function renderIllustToolbarActions(props: IllustToolbarActionsProps): Vi
           systemImage="bubble.left"
           action={onShowComments}
         />
+      ) : null}
+      {illust.type !== "ugoira" ? (
+        !translateActive ? (
+          <Button
+            title="翻译"
+            systemImage="translate"
+            action={onStartTranslation}
+          />
+        ) : (
+          <Menu title="翻译" systemImage="translate">
+            {hasTranslatedPages ? (
+              <Button
+                title={translateOverlayVisible ? "隐藏译文" : "显示译文"}
+                systemImage={translateOverlayVisible ? "eye.slash" : "eye"}
+                action={onToggleTranslateOverlay}
+              />
+            ) : null}
+            {pageCount > 1 && hasUntranslatedPages ? (
+              <Button
+                title="翻译全部"
+                systemImage="wand.and.stars"
+                action={onTranslateAllPages}
+              />
+            ) : null}
+            {hasTranslatedPages ? (
+              <Button
+                title="放大字号"
+                systemImage="textformat.size.larger"
+                action={() => onAdjustTranslateFontScale(0.1)}
+              />
+            ) : null}
+            {hasTranslatedPages ? (
+              <Button
+                title="缩小字号"
+                systemImage="textformat.size.smaller"
+                action={() => onAdjustTranslateFontScale(-0.1)}
+              />
+            ) : null}
+            {hasTranslatedPages ? (
+              <Button
+                title={savingTranslated ? "保存中…" : "保存译图"}
+                systemImage="square.and.arrow.down"
+                disabled={savingTranslated}
+                action={onSaveTranslatedImages}
+              />
+            ) : null}
+            <Button
+              title="退出翻译"
+              systemImage="xmark.circle"
+              action={onExitTranslation}
+            />
+          </Menu>
+        )
       ) : null}
       {Boolean(resolvedSeriesID) && (
         <Button

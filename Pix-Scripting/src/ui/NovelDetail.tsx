@@ -100,6 +100,7 @@ import {
   PAGE_TOOLBAR_BACKGROUND_VISIBILITY,
 } from "./components/pageChrome"
 import { CommentsSheet } from "./comments"
+import { isScriptingPro } from "../platform/pro"
 import {
   detectLikelySourceLanguage,
   isSystemTranslationAvailable,
@@ -228,10 +229,17 @@ export function NovelDetailView(props: { novelID: number }) {
 
   const startNovelTranslation = useCallback(async (targetMode: NovelTranslationMode = "translated") => {
     if (!text) return
+    if (!isScriptingPro()) {
+      void Dialog.alert({
+        title: "需要 Scripting PRO",
+        message: "翻译需要 Scripting PRO 会员；您仍可长按选中正文调用系统翻译。",
+      })
+      return
+    }
     if (!isSystemTranslationAvailable()) {
       void Dialog.alert({
         title: "系统翻译不可用",
-        message: "本地离线翻译需要 iOS 18 或更高版本；您仍可长按选中正文调用系统翻译。",
+        message: "当前环境暂不支持翻译；您仍可长按选中正文调用系统翻译。",
       })
       return
     }
