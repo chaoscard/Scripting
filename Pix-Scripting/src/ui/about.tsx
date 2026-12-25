@@ -52,6 +52,12 @@ export function AboutView() {
   const avatarURL = user?.profile_image_urls?.px_170x170 ?? null
   const { ambientBackground } = useExperimentalAmbientPalette(avatarURL, true)
 
+  const hostVersion = String((Device as any)?.appVersion ?? "").trim()
+  const hostBuild = String((Device as any)?.appBuildNumber ?? "").trim()
+  const hostVersionLabel = hostVersion
+    ? (hostBuild ? `${hostVersion} (${hostBuild})` : hostVersion)
+    : (hostBuild || "未知")
+
   return (
     <ZStack
       frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
@@ -97,6 +103,7 @@ export function AboutView() {
             updateSettings({ advancedSettingsUnlocked: true })
           }}
         />
+        <InfoRow title="Scripting" value={hostVersionLabel} />
       </Section>
 
       <Section header={<Text>项目参考</Text>}>

@@ -82,6 +82,7 @@ import {
   detectLikelySourceLanguage,
   extractAndTranslateImageBubbles,
   extractImageBubbles,
+  isImageTranslationSupportedByHost,
   isMeaningfulTranslation,
   isSystemTranslationAvailable,
   translateTextsLocally,
@@ -1142,6 +1143,7 @@ export function useIllustDetailState(illustID: number): {
   }, [resolveOCRImageFile, translatePage])
 
   const startTranslation = useCallback(() => {
+    if (!isImageTranslationSupportedByHost()) return
     if (!isScriptingPro()) {
       try {
         void Dialog.alert({

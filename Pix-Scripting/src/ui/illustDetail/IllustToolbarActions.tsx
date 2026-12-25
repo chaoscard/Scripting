@@ -14,6 +14,7 @@ import type { PixivIllustration } from "../../types"
 import type { FollowRestrict } from "../../store/userFollow"
 import { AvatarImage } from "../components/CachedImage"
 import { requestPixivRoute } from "../../store/routeNavigation"
+import { isImageTranslationSupportedByHost } from "../../translation/localTranslator"
 import { AppNavigationLink } from "../DualRouteContext"
 import { getActiveZoomNamespace } from "../NavigationZoomContext"
 
@@ -247,7 +248,7 @@ export function renderIllustToolbarActions(props: IllustToolbarActionsProps): Vi
           action={onShowComments}
         />
       ) : null}
-      {illust.type !== "ugoira" ? (
+      {illust.type !== "ugoira" && isImageTranslationSupportedByHost() ? (
         !translateActive ? (
           <Button
             title="翻译"

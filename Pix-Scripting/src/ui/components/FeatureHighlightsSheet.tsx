@@ -40,7 +40,7 @@ const FEATURE_LIST: FeatureItem[] = [
     id: "translation",
     title: "离线翻译",
     subtitle: "系统原生 · 图片与小说",
-    description: "支持图片直接翻译叠加与小说译文/双语切换，零配置离线可用。",
+    description: "支持图片翻译叠加（需 Scripting 3.3.0 (84) 及以上）与小说译文/双语切换，零配置离线可用。",
     symbol: "translate",
     iconColor: "white",
     iconBg: "systemPurple",
