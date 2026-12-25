@@ -1,0 +1,30 @@
+{
+  "name": "Eh-Scripting",
+  "contributors": [],
+  "icon": "books.vertical.fill",
+  "entry": "index.tsx",
+  "description": "Liquid Glass E-Hentai / ExHentai Client",
+  "remoteDefinitionId": null,
+  "iconImage": null,
+  "remoteResource": null,
+  "intentInputTypes": [],
+  "author": {
+    "homepage": "https://github.com/chaoscard/Scripting",
+    "email": null,
+    "name": "chaoscard"
+  },
+  "color": "rgba(0, 200, 117, 1.00)",
+  "runInApp": true,
+  "localizedNames": {
+    "en": "Eh-Scripting",
+    "zh": "Eh-Scripting",
+    "ja": "Eh-Scripting"
+  },
+  "version": "1.0.0",
+  "localizedDescriptions": {
+    "en": "Liquid Glass E-Hentai / ExHentai Client",
+    "zh": "液态玻璃风格 E-Hentai / ExHentai 客户端",
+    "ja": "Liquid Glass E-Hentai / ExHentai クライアント"
+  },
+  "permissions": null
+}
