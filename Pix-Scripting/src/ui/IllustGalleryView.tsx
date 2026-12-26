@@ -1,11 +1,13 @@
 import {
   Button,
+  GeometryReader,
   HStack,
   Image,
   Menu,
   Navigation,
   NavigationStack,
   ProgressView,
+  Rectangle,
   Spacer,
   TabView,
   Text,
@@ -50,10 +52,46 @@ interface IllustGalleryPageProps {
   pageIndex: number
   isActive: boolean
   isSinglePage: boolean
+  viewportWidth: number
+  viewportHeight: number
   onToggleControls: () => void
   onZoomChange?: (isZoomed: boolean) => void
   onDismissDrag?: (offsetY: number, scale: number) => void
   onDismissDragEnd?: (shouldDismiss: boolean) => void
+}
+
+/**
+ * 将缩放后的图片位移限制在当前屏幕视野边界内：
+ * - 当放大后的某一边仍 <= 视口尺寸时，该轴固定居中（max = 0），不露空白；
+ * - 当放大后的某一边 > 视口尺寸时，图片边缘最多贴齐视口边缘，禁止拖进视野内露出空白。
+ */
+function clampOffsetForScale(
+  raw: { x: number; y: number },
+  targetScale: number,
+  viewportW: number,
+  viewportH: number,
+  aspect: number
+): { x: number; y: number } {
+  if (targetScale <= 1.0 || viewportW <= 0 || viewportH <= 0) {
+    return { x: 0, y: 0 }
+  }
+  const safeAspect = Number.isFinite(aspect) && aspect > 0 ? aspect : 0.75
+  const viewportAspect = viewportW / viewportH
+  let fitW: number
+  let fitH: number
+  if (safeAspect >= viewportAspect) {
+    fitW = viewportW
+    fitH = viewportW / safeAspect
+  } else {
+    fitH = viewportH
+    fitW = viewportH * safeAspect
+  }
+  const maxX = Math.max(0, (fitW * targetScale - viewportW) / 2)
+  const maxY = Math.max(0, (fitH * targetScale - viewportH) / 2)
+  return {
+    x: Math.max(-maxX, Math.min(maxX, raw.x)),
+    y: Math.max(-maxY, Math.min(maxY, raw.y)),
+  }
 }
 
 function IllustGalleryPage(props: IllustGalleryPageProps) {
@@ -62,6 +100,8 @@ function IllustGalleryPage(props: IllustGalleryPageProps) {
     pageIndex,
     isActive,
     isSinglePage,
+    viewportWidth,
+    viewportHeight,
     onToggleControls,
     onZoomChange,
     onDismissDrag,
@@ -156,103 +196,6 @@ function IllustGalleryPage(props: IllustGalleryPageProps) {
     }
   }, [requestedOriginal, originalUrl, originalPath])
 
-  const applyZoomState = useCallback((targetScale: number, zoomed: boolean, anim?: any) => {
-    const zero = { x: 0, y: 0 }
-    const update = () => {
-      setScale(targetScale)
-      setBaseScale(targetScale)
-      if (!zoomed || targetScale === 2.5) {
-        setOffset(zero)
-        setBaseOffset(zero)
-      }
-    }
-    if (anim) {
-      withAnimation(anim, update)
-    } else {
-      update()
-    }
-    scaleRef.current = targetScale
-    baseScaleRef.current = targetScale
-    if (!zoomed || targetScale === 2.5) {
-      offsetRef.current = zero
-      baseOffsetRef.current = zero
-    }
-    if (isZoomedRef.current !== zoomed) {
-      isZoomedRef.current = zoomed
-      setIsZoomed(zoomed)
-      onZoomChangeRef.current?.(zoomed)
-    }
-    if (zoomed) {
-      setRequestedOriginal(true)
-    }
-  }, [])
-
-  // 当切换到其他页面时，仅在当前页处于缩放状态时复位缩放与位移
-  useEffect(() => {
-    if (!isActive && (scaleRef.current !== 1.0 || offsetRef.current.x !== 0 || offsetRef.current.y !== 0 || isZoomedRef.current)) {
-      applyZoomState(1.0, false)
-    }
-  }, [isActive, applyZoomState])
-
-  // 双击手势：1.0x 与 2.5x 互切
-  const handleDoubleTap = useCallback(() => {
-    const spring = Animation.spring({ duration: 0.3, bounce: 0.15 })
-    if (scaleRef.current > 1.05 || isZoomedRef.current) {
-      applyZoomState(1.0, false, spring)
-    } else {
-      applyZoomState(2.5, true, spring)
-    }
-  }, [applyZoomState])
-
-  // 双指捏合缩放：在捏合过程中仅做纯粹视觉变换，状态提交延后至松手结束，避免中途重建手势引发卡顿
-  const magnifyGesture = useMemo(() => {
-    const spring = Animation.spring({ duration: 0.25, bounce: 0.1 })
-    return MagnifyGesture(0.01)
-      .onChanged((v) => {
-        const nextScale = Math.max(0.75, Math.min(6.0, baseScaleRef.current * v.magnification))
-        scaleRef.current = nextScale
-        setScale(nextScale)
-      })
-      .onEnded(() => {
-        const current = scaleRef.current
-        if (current <= 1.05) {
-          applyZoomState(1.0, false, spring)
-        } else if (current > 5.0) {
-          applyZoomState(5.0, true, spring)
-        } else {
-          applyZoomState(current, true)
-        }
-      })
-  }, [applyZoomState])
-
-  // 统一拖拽手势：处理放大时的漫游平移，以及单页未放大时的下拉收起
-  const dragGesture = useMemo(() => {
-    return DragGesture({ minDistance: 4 })
-      .onChanged((d) => {
-        if (scaleRef.current > 1.05) {
-          const newPos = {
-            x: baseOffsetRef.current.x + d.translation.width,
-            y: baseOffsetRef.current.y + d.translation.height,
-          }
-          offsetRef.current = newPos
-          setOffset(newPos)
-        } else if (isSinglePage && d.translation.height > 0 && onDismissDragRef.current) {
-          const dy = d.translation.height
-          onDismissDragRef.current(dy, Math.max(0.75, 1 - dy / 1200))
-        }
-      })
-      .onEnded((d) => {
-        if (scaleRef.current > 1.05) {
-          baseOffsetRef.current = offsetRef.current
-          setBaseOffset(offsetRef.current)
-        } else if (isSinglePage && onDismissDragEndRef.current) {
-          onDismissDragEndRef.current(d.translation.height > 100 || d.velocity.height > 300)
-        }
-      })
-  }, [isSinglePage])
-
-  const activeGesture = isSinglePage || isZoomed ? dragGesture : undefined
-
   // 物理纵横比（优先使用插画元数据或小图检测，避免读取十几兆的原图大文件）
   const detectedAspect = useMemo(() => {
     if (pageIndex === 0 && illust.width && illust.height && illust.width > 0 && illust.height > 0) {
@@ -271,7 +214,144 @@ function IllustGalleryPage(props: IllustGalleryPageProps) {
       return illust.width / illust.height
     }
     return 0.75
-  }, [pageIndex, illust.width, illust.height, thumbPath, largePath])
+  }, [pageIndex, illust.width, illust.height, thumbPath, largePath, originalPath])
+
+  const detectedAspectRef = useRef(detectedAspect)
+  detectedAspectRef.current = detectedAspect
+  const viewportRef = useRef({ width: viewportWidth, height: viewportHeight })
+  viewportRef.current = { width: viewportWidth, height: viewportHeight }
+
+  const clampCurrent = useCallback((raw: { x: number; y: number }, targetScale: number) => {
+    return clampOffsetForScale(
+      raw,
+      targetScale,
+      viewportRef.current.width,
+      viewportRef.current.height,
+      detectedAspectRef.current
+    )
+  }, [])
+
+  const applyZoomState = useCallback(
+    (targetScale: number, zoomed: boolean, anim?: any, resetOffset = false) => {
+      const nextOffset =
+        !zoomed || resetOffset
+          ? { x: 0, y: 0 }
+          : clampCurrent(offsetRef.current, targetScale)
+      const update = () => {
+        setScale(targetScale)
+        setBaseScale(targetScale)
+        setOffset(nextOffset)
+        setBaseOffset(nextOffset)
+      }
+      if (anim) {
+        withAnimation(anim, update)
+      } else {
+        update()
+      }
+      scaleRef.current = targetScale
+      baseScaleRef.current = targetScale
+      offsetRef.current = nextOffset
+      baseOffsetRef.current = nextOffset
+      if (isZoomedRef.current !== zoomed) {
+        isZoomedRef.current = zoomed
+        setIsZoomed(zoomed)
+        onZoomChangeRef.current?.(zoomed)
+      }
+      if (zoomed) {
+        setRequestedOriginal(true)
+      }
+    },
+    [clampCurrent]
+  )
+
+  // 当切换到其他页面时，仅在当前页处于缩放状态时复位缩放与位移
+  useEffect(() => {
+    if (!isActive && (scaleRef.current !== 1.0 || offsetRef.current.x !== 0 || offsetRef.current.y !== 0 || isZoomedRef.current)) {
+      applyZoomState(1.0, false, undefined, true)
+    }
+  }, [isActive, applyZoomState])
+
+  // 屏幕旋转、窗口缩放或实际图比例就绪时，重新将当前偏移收拢至合法视野内
+  useEffect(() => {
+    if (scaleRef.current <= 1.05) return
+    const clamped = clampCurrent(offsetRef.current, scaleRef.current)
+    if (Math.abs(clamped.x - offsetRef.current.x) > 0.5 || Math.abs(clamped.y - offsetRef.current.y) > 0.5) {
+      offsetRef.current = clamped
+      baseOffsetRef.current = clamped
+      setOffset(clamped)
+      setBaseOffset(clamped)
+    }
+  }, [viewportWidth, viewportHeight, detectedAspect, clampCurrent])
+
+  // 双击手势：1.0x 与 2.5x 互切
+  const handleDoubleTap = useCallback(() => {
+    const spring = Animation.spring({ duration: 0.3, bounce: 0.15 })
+    if (scaleRef.current > 1.05 || isZoomedRef.current) {
+      applyZoomState(1.0, false, spring, true)
+    } else {
+      applyZoomState(2.5, true, spring, true)
+    }
+  }, [applyZoomState])
+
+  // 双指捏合缩放：在捏合过程中仅做纯粹视觉变换，同步收拢越界偏移，状态提交延后至松手结束
+  const magnifyGesture = useMemo(() => {
+    const spring = Animation.spring({ duration: 0.25, bounce: 0.1 })
+    return MagnifyGesture(0.01)
+      .onChanged((v) => {
+        const nextScale = Math.max(0.75, Math.min(6.0, baseScaleRef.current * v.magnification))
+        scaleRef.current = nextScale
+        setScale(nextScale)
+        if (offsetRef.current.x !== 0 || offsetRef.current.y !== 0) {
+          const clamped = clampCurrent(baseOffsetRef.current, Math.max(1.0, nextScale))
+          offsetRef.current = clamped
+          setOffset(clamped)
+        }
+      })
+      .onEnded(() => {
+        const current = scaleRef.current
+        if (current <= 1.05) {
+          applyZoomState(1.0, false, spring, true)
+        } else if (current > 5.0) {
+          applyZoomState(5.0, true, spring, false)
+        } else {
+          applyZoomState(current, true, undefined, false)
+        }
+      })
+  }, [applyZoomState, clampCurrent])
+
+  // 统一拖拽手势：处理放大时的漫游平移（严格限制在屏幕视野内），以及单页未放大时的下拉收起
+  const dragGesture = useMemo(() => {
+    return DragGesture({ minDistance: 4 })
+      .onChanged((d) => {
+        if (scaleRef.current > 1.05) {
+          const newPos = clampCurrent(
+            {
+              x: baseOffsetRef.current.x + d.translation.width,
+              y: baseOffsetRef.current.y + d.translation.height,
+            },
+            scaleRef.current
+          )
+          offsetRef.current = newPos
+          setOffset(newPos)
+        } else if (isSinglePage && d.translation.height > 0 && onDismissDragRef.current) {
+          const dy = d.translation.height
+          onDismissDragRef.current(dy, Math.max(0.75, 1 - dy / 1200))
+        }
+      })
+      .onEnded((d) => {
+        if (scaleRef.current > 1.05) {
+          const finalPos = clampCurrent(offsetRef.current, scaleRef.current)
+          offsetRef.current = finalPos
+          baseOffsetRef.current = finalPos
+          setOffset(finalPos)
+          setBaseOffset(finalPos)
+        } else if (isSinglePage && onDismissDragEndRef.current) {
+          onDismissDragEndRef.current(d.translation.height > 100 || d.velocity.height > 300)
+        }
+      })
+  }, [isSinglePage, clampCurrent])
+
+  const activeGesture = isSinglePage || isZoomed ? dragGesture : undefined
 
   // 基础底图（大图优先，缩略图次之）
   const baseImagePath = largePath ?? thumbPath
@@ -281,40 +361,45 @@ function IllustGalleryPage(props: IllustGalleryPageProps) {
       frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
       ignoresSafeArea={true}
     >
-      {/* 1. 独立图片展示层：纯粹响应 scaleEffect 和 offset，无任何动态手势修饰符，彻底绝缘视图重建闪屏 */}
+      {/* 1. 独立图片展示层：内层先按中心缩放 scale，外层再在屏幕坐标系平移 offset，确保边界 clamp 严格 1:1 对齐 */}
       <ZStack
-        scaleEffect={scale}
         offset={offset}
         frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
         ignoresSafeArea={true}
       >
-        {/* 未命中任何图片缓存时的居中轻量加载指示器 */}
-        {!baseImagePath && !originalPath && (
-          <ProgressView
-            controlSize="regular"
-          />
-        )}
+        <ZStack
+          scaleEffect={scale}
+          frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+          ignoresSafeArea={true}
+        >
+          {/* 未命中任何图片缓存时的居中轻量加载指示器 */}
+          {!baseImagePath && !originalPath && (
+            <ProgressView
+              controlSize="regular"
+            />
+          )}
 
-        {/* 底层垫底图（常驻在场，绝不卸载，杜绝任何 1 帧黑闪/白闪） */}
-        {baseImagePath ? (
-          <Image
-            filePath={baseImagePath}
-            resizable={true}
-            aspectRatio={{ value: detectedAspect, contentMode: "fit" }}
-            frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-          />
-        ) : null}
+          {/* 底层垫底图（常驻在场，绝不卸载，杜绝任何 1 帧黑闪/白闪） */}
+          {baseImagePath ? (
+            <Image
+              filePath={baseImagePath}
+              resizable={true}
+              aspectRatio={{ value: detectedAspect, contentMode: "fit" }}
+              frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+            />
+          ) : null}
 
-        {/* 顶层原图（就绪后平滑覆盖于大图之上，锐利纯净） */}
-        {originalPath && originalPath !== baseImagePath ? (
-          <Image
-            filePath={originalPath}
-            resizable={true}
-            aspectRatio={{ value: detectedAspect, contentMode: "fit" }}
-            frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
-            transition={sharpenFadeDurationSec() > 0 ? Transition.fade(sharpenFadeDurationSec()) : undefined}
-          />
-        ) : null}
+          {/* 顶层原图（就绪后平滑覆盖于大图之上，锐利纯净） */}
+          {originalPath && originalPath !== baseImagePath ? (
+            <Image
+              filePath={originalPath}
+              resizable={true}
+              aspectRatio={{ value: detectedAspect, contentMode: "fit" }}
+              frame={{ maxWidth: "infinity", maxHeight: "infinity" }}
+              transition={sharpenFadeDurationSec() > 0 ? Transition.fade(sharpenFadeDurationSec()) : undefined}
+            />
+          ) : null}
+        </ZStack>
       </ZStack>
 
       {/* 2. 独立手势交互层：透明全屏覆盖，手势状态切换仅影响自身，彻底隔绝图片层 */}
@@ -354,6 +439,10 @@ export function IllustGalleryView(props: {
   const [dismissOffsetY, setDismissOffsetY] = useState(0)
   const [dismissScale, setDismissScale] = useState(1.0)
   const [downloading, setDownloading] = useState(false)
+  const [viewportSize, setViewportSize] = useState(() => ({
+    width: Device.screen.width,
+    height: Device.screen.height,
+  }))
 
   const isNavVisible = showControls
 
@@ -495,6 +584,24 @@ export function IllustGalleryView(props: {
           ignoresSafeArea={true}
           offset={{ x: 0, y: dismissOffsetY }}
           scaleEffect={dismissScale}
+          background={
+            <GeometryReader ignoresSafeArea={true}>
+              {(proxy) => {
+                const w = proxy.size.width
+                const h = proxy.size.height
+                if (w > 0 && h > 0) {
+                  setTimeout(() => {
+                    setViewportSize((prev) =>
+                      Math.abs(prev.width - w) < 1 && Math.abs(prev.height - h) < 1
+                        ? prev
+                        : { width: w, height: h }
+                    )
+                  }, 0)
+                }
+                return <Rectangle fill="clear" ignoresSafeArea={true} />
+              }}
+            </GeometryReader>
+          }
         >
           {!isSingle ? (
             <TabView
@@ -522,6 +629,8 @@ export function IllustGalleryView(props: {
                     pageIndex={idx}
                     isActive={currentPageIndex === idx}
                     isSinglePage={false}
+                    viewportWidth={viewportSize.width}
+                    viewportHeight={viewportSize.height}
                     onToggleControls={toggleControls}
                     onZoomChange={handleZoomChange}
                   />
@@ -534,6 +643,8 @@ export function IllustGalleryView(props: {
               pageIndex={0}
               isActive={true}
               isSinglePage={true}
+              viewportWidth={viewportSize.width}
+              viewportHeight={viewportSize.height}
               onToggleControls={toggleControls}
               onDismissDrag={handleDismissDrag}
               onDismissDragEnd={handleDismissDragEnd}

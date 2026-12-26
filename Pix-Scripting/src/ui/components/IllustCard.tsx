@@ -4,7 +4,6 @@ import {
   Group,
   HStack,
   Image,
-  NavigationLink,
   RoundedRectangle,
   Text,
   VStack,
@@ -591,21 +590,17 @@ function renderIllustContextMenu(
         />
       ) : null}
       {seriesID ? (
-        <NavigationLink value={`mangaSeries:${seriesID}`}>
-          <Button
-            title="查看系列"
-            systemImage="books.vertical"
-            action={() => {}}
-          />
-        </NavigationLink>
-      ) : null}
-      <NavigationLink value={`relatedIllust:${illust.id}`}>
         <Button
-          title="相关作品"
-          systemImage="sparkles"
-          action={() => {}}
+          title="查看系列"
+          systemImage="books.vertical"
+          action={() => void requestPixivRoute(`mangaSeries:${seriesID}`)}
         />
-      </NavigationLink>
+      ) : null}
+      <Button
+        title="相关作品"
+        systemImage="sparkles"
+        action={() => void requestPixivRoute(`relatedIllust:${illust.id}`)}
+      />
       <Button
         title="分享图片"
         systemImage="square.and.arrow.up"

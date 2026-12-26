@@ -626,11 +626,14 @@ export function drawOCROverlay(
   bubbles: OCRBubble[],
   showOverlay: boolean,
   hiddenIndices?: Set<number>,
-  scale: number = 1.0
+  scale: number = 1.0,
+  drawBackground: boolean = true
 ) {
-  try {
-    ctx.drawImage({ filePath }, 0, 0, size.width, size.height)
-  } catch {}
+  if (drawBackground) {
+    try {
+      ctx.drawImage({ filePath }, 0, 0, size.width, size.height)
+    } catch {}
+  }
 
   if (!showOverlay || !bubbles || bubbles.length === 0) {
     return

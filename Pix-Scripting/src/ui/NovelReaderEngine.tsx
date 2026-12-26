@@ -455,10 +455,19 @@ export function NovelReaderEngine(props: NovelReaderEngineProps) {
       .addScriptMessageHandler("openLink", (data: any) => {
         const url = typeof data?.url === "string" ? data.url : ""
         if (!url) return
+        const target = routeForDescriptionLink(url)
+        if (target) {
+          if (target.startsWith("http://") || target.startsWith("https://")) {
+            void presentExternalURL(target)
+          } else {
+            requestPixivRoute(target)
+          }
+          return
+        }
         if (url.startsWith("http://") || url.startsWith("https://")) {
           void presentExternalURL(url)
         } else {
-          requestPixivRoute(routeForDescriptionLink(url) ?? url)
+          requestPixivRoute(url)
         }
       })
       .catch(() => {})
