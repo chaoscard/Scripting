@@ -1143,7 +1143,15 @@ export function useIllustDetailState(illustID: number): {
   }, [resolveOCRImageFile, translatePage])
 
   const startTranslation = useCallback(() => {
-    if (!isImageTranslationSupportedByHost()) return
+    if (!isImageTranslationSupportedByHost()) {
+      try {
+        void Dialog.alert({
+          title: "需要更新 Scripting",
+          message: "图片翻译需要 Scripting 3.3.0 (84) 及以上版本。",
+        })
+      } catch {}
+      return
+    }
     if (!isScriptingPro()) {
       try {
         void Dialog.alert({

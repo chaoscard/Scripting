@@ -1,15 +1,21 @@
 import {
   Device,
+  Image,
+  Label,
   NavigationStack,
   Tab,
   TabView,
   useEffect,
+  useMemo,
   useObservable,
   useRef,
   useState,
   type Color,
 } from "scripting"
+import { session } from "../api/session"
+import { isScriptingVersionAtLeast } from "../platform/hostVersion"
 import { loadSettings, onSettingsChanged } from "../store/settings"
+import { useCachedImage } from "./components/CachedImage"
 import {
   CapsuleAccessoryContainer,
   GlobalBottomAccessoryHost,
@@ -188,6 +194,20 @@ export function useTabNavigation<T extends string | null>(selection: Observable<
   return { discoveryPath, rankingPath, followingPath, searchPath, morePath }
 }
 
+// Scripting >= 3.3.0 (78) 才支持在 Tab 中传入自定义图片 / Label
+const MIN_CUSTOM_TAB_IMAGE_HOST_VERSION = "3.3.0"
+const MIN_CUSTOM_TAB_IMAGE_HOST_BUILD = 78
+
+// Pixiv 默认头像路径（如 /common/images/no_profile.png、no_profile_s.png、no_profile_ss.png）
+const DEFAULT_PIXIV_AVATAR_RE = /\/common\/images\/no_profile(?:_[a-z]+)?\.[a-z0-9]+(?:$|[?#])/i
+
+function getCurrentUserAvatarUrl(): string | null {
+  const urls = session.user?.profile_image_urls
+  const candidate = urls?.px_170x170 || urls?.px_50x50 || null
+  if (!candidate || DEFAULT_PIXIV_AVATAR_RE.test(candidate)) return null
+  return candidate
+}
+
 /**
  * 完整的主 TabView 组件 —— 承载 5 个 Tab、路由分发与底部配件。
  * 供单栏 TabViewShell 与分栏 SplitShell 共同直接复用，杜绝生命周期分裂与双重导航嵌套。
@@ -196,17 +216,42 @@ export function MainTabView(props: {
   onClose: () => void
   tabViewStyle?: "tabBarOnly" | "sidebarAdaptable"
 }) {
+  const supportsCustomTabAvatar = isScriptingVersionAtLeast(
+    MIN_CUSTOM_TAB_IMAGE_HOST_VERSION,
+    MIN_CUSTOM_TAB_IMAGE_HOST_BUILD
+  )
   const [settings, setSettings] = useState(() => loadSettings())
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(() => getCurrentUserAvatarUrl())
   const initialTab = useRef(settings.launchPage).current
   const selection = useObservable<string>(initialTab)
   // 五个 Tab 的导航栈与全局路由分发：与分栏外壳共用同一套基础设施
   const paths = useTabNavigation(selection)
+  const { path: avatarPath } = useCachedImage(supportsCustomTabAvatar ? avatarUrl : null)
 
   useEffect(() => {
     return onSettingsChanged(() => {
       setSettings(loadSettings())
     })
   }, [])
+
+  useEffect(() => {
+    return session.onAuthChanged(() => {
+      setAvatarUrl(getCurrentUserAvatarUrl())
+    })
+  }, [])
+
+  // 预裁剪为 28pt 正圆原色 UIImage，避免 UITabBarItem 忽略 clipShape/frame 或按 template 染成纯色圆点
+  const tabAvatarImage = useMemo<UIImage | null>(() => {
+    if (!supportsCustomTabAvatar || !avatarPath) return null
+    try {
+      const raw = UIImage.fromFile(avatarPath)
+      if (!raw || raw.width <= 0 || raw.height <= 0) return null
+      const circled = raw.renderedInCircle(14, false)
+      return circled.withRenderingMode("alwaysOriginal") ?? circled
+    } catch {
+      return null
+    }
+  }, [supportsCustomTabAvatar, avatarPath])
 
   const isAppleMusic = settings.pageLayout === "appleMusic"
   const tabTint =
@@ -269,11 +314,31 @@ export function MainTabView(props: {
           {following.renderRoot({ onClose: props.onClose })}
         </NavigationStack>
       </Tab>
-      <Tab title={more.title} systemImage={more.systemImage} value={more.id}>
-        <NavigationStack path={paths.morePath} tint={tabTint}>
-          {more.renderRoot({ onClose: props.onClose })}
-        </NavigationStack>
-      </Tab>
+      {supportsCustomTabAvatar ? (
+        <Tab
+          value={more.id}
+          label={
+            tabAvatarImage ? (
+              <Label
+                title={more.title}
+                icon={<Image image={tabAvatarImage} renderingMode="original" />}
+              />
+            ) : (
+              <Label title={more.title} systemImage={more.systemImage} />
+            )
+          }
+        >
+          <NavigationStack path={paths.morePath} tint={tabTint}>
+            {more.renderRoot({ onClose: props.onClose })}
+          </NavigationStack>
+        </Tab>
+      ) : (
+        <Tab title={more.title} systemImage={more.systemImage} value={more.id}>
+          <NavigationStack path={paths.morePath} tint={tabTint}>
+            {more.renderRoot({ onClose: props.onClose })}
+          </NavigationStack>
+        </Tab>
+      )}
       <Tab
         title={search.title}
         systemImage={search.systemImage}

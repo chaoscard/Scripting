@@ -5,7 +5,6 @@ import {
   HStack,
   Image,
   LongPressGesture,
-  NavigationLink,
   ProgressView,
   RoundedRectangle,
   Spacer,
@@ -323,21 +322,17 @@ export function NovelCard(props: {
           />
         ) : null}
         {seriesID ? (
-          <NavigationLink value={`novelSeries:${seriesID}`}>
-            <Button
-              title="查看系列"
-              systemImage="books.vertical"
-              action={() => {}}
-            />
-          </NavigationLink>
-        ) : null}
-        <NavigationLink value={`relatedNovel:${novel.id}`}>
           <Button
-            title="相关作品"
-            systemImage="sparkles"
-            action={() => {}}
+            title="查看系列"
+            systemImage="books.vertical"
+            action={() => void requestPixivRoute(`novelSeries:${seriesID}`)}
           />
-        </NavigationLink>
+        ) : null}
+        <Button
+          title="相关作品"
+          systemImage="sparkles"
+          action={() => void requestPixivRoute(`relatedNovel:${novel.id}`)}
+        />
         <Button
           title="分享小说"
           systemImage="square.and.arrow.up"

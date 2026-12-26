@@ -1,3 +1,4 @@
+import { isScriptingVersionAtLeast } from "../platform/hostVersion"
 import { isScriptingPro } from "../platform/pro"
 import {
   createPageSampleBitmap,
@@ -70,53 +71,14 @@ export function isSystemTranslationAvailable(): boolean {
 const MIN_IMAGE_TRANSLATION_HOST_VERSION = "3.3.0"
 const MIN_IMAGE_TRANSLATION_HOST_BUILD = 84
 
-function parseVersionParts(version: string): number[] | null {
-  const cleaned = version.trim().replace(/^v/i, "")
-  if (!cleaned) return null
-  const core = cleaned.split("-")[0]
-  const segments = core.split(".")
-  if (segments.length === 0) return null
-  const nums: number[] = []
-  for (const seg of segments) {
-    if (!/^\d+$/.test(seg)) return null
-    nums.push(Number(seg))
-  }
-  return nums
-}
-
-function compareSemVer(a: number[], b: number[]): number {
-  const len = Math.max(a.length, b.length)
-  for (let i = 0; i < len; i++) {
-    const va = a[i] ?? 0
-    const vb = b[i] ?? 0
-    if (va !== vb) return va > vb ? 1 : -1
-  }
-  return 0
-}
-
 /**
- * 仅在 Scripting >= 3.3.0 (84)（包含新版 Swift Vision 竖排文本识别能力）时显示图片翻译入口。
- * - 主版本 > 3.3.0（如 3.3.1 / 3.4.0）：直接放行，避免未来版本 Build 号重置导致误拦截；
- * - 主版本 === 3.3.0：要求 Build 号 >= 84；
- * - 主版本 < 3.3.0 或旧版无法读取 Device.appVersion：返回 false。
+ * 判断当前宿主 Scripting 是否满足图片翻译的最低版本要求（>= 3.3.0 (84)，含新版 Swift Vision 竖排识别）。
  */
 export function isImageTranslationSupportedByHost(): boolean {
-  try {
-    const rawVersion = String((Device as any)?.appVersion ?? "").trim()
-    const rawBuild = String((Device as any)?.appBuildNumber ?? "").trim()
-    const curParts = parseVersionParts(rawVersion)
-    const minParts = parseVersionParts(MIN_IMAGE_TRANSLATION_HOST_VERSION)
-    if (!curParts || !minParts) return false
-
-    const cmp = compareSemVer(curParts, minParts)
-    if (cmp > 0) return true
-    if (cmp < 0) return false
-
-    const buildNum = Number.parseInt(rawBuild, 10)
-    return Number.isFinite(buildNum) && buildNum >= MIN_IMAGE_TRANSLATION_HOST_BUILD
-  } catch {
-    return false
-  }
+  return isScriptingVersionAtLeast(
+    MIN_IMAGE_TRANSLATION_HOST_VERSION,
+    MIN_IMAGE_TRANSLATION_HOST_BUILD
+  )
 }
 
 let rootTranslationHostSingleton: Translation | null = null

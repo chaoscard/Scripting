@@ -371,18 +371,16 @@ export function IllustDetailView(props: { illustID: number }) {
         />
       </ScrollView>
 
-      {/* 3. 悬浮快捷球与对侧翻译球 */}
-      {leadingFloatNode || trailingFloatNode ? (
-        <HStack
-          alignment="center"
-          frame={{ maxWidth: "infinity" }}
-          padding={{ bottom: floatingBottomPadding, horizontal: 30 }}
-        >
-          {leadingFloatNode}
-          <Spacer />
-          {trailingFloatNode}
-        </HStack>
-      ) : null}
+      {/* 3. 悬浮快捷球与对侧翻译球：保持常驻节点结构，避免开关翻译时根 ZStack 子节点增减引发重排 */}
+      <HStack
+        alignment="center"
+        frame={{ maxWidth: "infinity" }}
+        padding={{ bottom: floatingBottomPadding, horizontal: 30 }}
+      >
+        {leadingFloatNode}
+        <Spacer />
+        {trailingFloatNode}
+      </HStack>
     </ZStack>
   )
 }

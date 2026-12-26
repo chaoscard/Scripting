@@ -196,11 +196,53 @@ export function formatTextWithBreakOpportunities(text: string, isUrl = false): s
 }
 
 
+const PIXIV_JUMP_RE =
+  /^(?:https?:\/\/(?:(?:www|touch)\.)?pixiv\.net)?\/?(?:[a-zA-Z]{2}(?:-[a-zA-Z0-9]+)?\/)?(?:touch\/)?jump\.php\?([^#]+)/i
+
+function unwrapPixivJumpUrl(raw: string): string {
+  const m = raw.match(PIXIV_JUMP_RE)
+  if (!m) return raw
+  const query = m[1].trim()
+  if (!query) return raw
+  const urlParam = query.match(/(?:^|&)url=([^&]+)/i)
+  let target = (urlParam ? urlParam[1] : query).trim()
+  try {
+    target = decodeURIComponent(target)
+  } catch {}
+  if (/^https?%3A/i.test(target)) {
+    try {
+      target = decodeURIComponent(target)
+    } catch {}
+  }
+  target = target.trim()
+  // 仅放行安全协议或站内路径，拒绝 javascript: / data: 等伪协议
+  if (/^(?:https?:\/\/|pixiv:\/\/|www\.)/i.test(target) || target.startsWith("/")) {
+    return target
+  }
+  return raw
+}
+
+function normalizePixivHostAndMobilePath(raw: string): string {
+  let out = raw
+  // 无协议的 pixiv.net / www.pixiv.net / touch.pixiv.net 统一补齐 https://
+  if (/^(?:(?:www|touch)\.)?pixiv\.net(?:\/|$)/i.test(out)) {
+    out = `https://${out}`
+  }
+  // 移动端域名 touch.pixiv.net → www.pixiv.net
+  out = out.replace(/^(https?:\/\/)touch\.pixiv\.net(\/|$)/i, "$1www.pixiv.net$2")
+  // 移动端路径 pixiv.net/touch/... → pixiv.net/...
+  out = out.replace(/^(https?:\/\/(?:www\.)?pixiv\.net)\/touch(\/|$)/i, "$1$2")
+  return out
+}
+
 export function routeForDescriptionLink(value: string): string | null {
-  const decoded = decodeDescriptionLink(value)
+  const rawDecoded = decodeDescriptionLink(value)
     .replace(/[\u200B-\u200D\uFEFF]/g, "")
     .replace(/／/g, "/")
     .trim()
+  if (!rawDecoded) return null
+
+  const decoded = normalizePixivHostAndMobilePath(unwrapPixivJumpUrl(rawDecoded))
   if (!decoded) return null
 
   // 1. pixiv:// custom scheme

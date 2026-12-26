@@ -141,7 +141,7 @@ function appendInlineDescriptionSegments(
   const urlChar = "[a-zA-Z0-9\\-._~:/?#\\[\\]@!$&'()*+,;%=]"
   const patten = new RegExp(
     "(?:https?:\\/\\/|www\\.)" + urlChar + "+|" +
-    "(?:https?:\\/\\/)?(?:www\\.)?pixiv\\.net\\/(?:users?|user|artworks|novels?|novel|manga|illusts?|illust)" + urlChar + "*|" +
+    "(?:https?:\\/\\/)?(?:(?:www|touch)\\.)?pixiv\\.net\\/(?:touch\\/)?(?:users?|user|artworks|novels?|novel|manga|illusts?|illust|tags|jump\\.php)" + urlChar + "*|" +
     "\\/?(?:users?|user|artworks|novels?|novel|manga|illusts?|illust)\\/" + urlChar + "+|" +
     "(?:pixiv\\.net\\/|\\/)?novel\\/show\\.php\\?id=\\d+|" +
     "\\b(?:uid|pid|nid)\\s*[:：#=]?\\s*\\d+\\b|" +
